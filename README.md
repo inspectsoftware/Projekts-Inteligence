@@ -98,14 +98,16 @@ Requires Node 22 or newer. Everything works without configuration; a few optiona
 
 `npm run build` produces `dist/client` (static files) and `dist/server/index.js`: one Node process
 that serves both the API and the client, started with `npm start`. Any Node 22 host will do. The
-live site runs as a Hostinger Node.js web app (type Hono, branch `main`, entry file
-`dist/index.js`), which builds and restarts on every push. `GET /api/health` reports the running
-commit.
+live site runs on a VPS under pm2, behind Caddy, which does HTTPS. Each commit on
+`main` whose CI passed is deployed by `.github/workflows/deploy.yml`: it sends the code to the VPS,
+whose `/home/app/deploy.sh` builds it next to the live release and switches only when the build
+worked and the new server answers. The site's settings are in `/home/app/env/inteligence.env` on
+the VPS. `GET /api/health` reports the running commit.
 
 The deals and reviews visitors add are kept in one SQLite file, `community.sqlite` in `DATA_DIR` (Node's own
 `node:sqlite`, so Node 22.13 or newer; on an older Node only the deals and reviews answer 503). By default that
-is `data/` in the project, which a deploy that rebuilds the app's folder may wipe: in hPanel set
-`DATA_DIR` to a folder outside the deploy directory, and back that folder up now and then.
+is `data/` in the project, which a deploy that rebuilds the app's folder may wipe, so on the VPS
+`DATA_DIR` is `/home/app/data/inteligence`, outside the releases; back that folder up now and then.
 `COMMUNITY_DISABLED=1` shuts the deals and reviews without a deploy.
 
 ### Our own map and the navigator
