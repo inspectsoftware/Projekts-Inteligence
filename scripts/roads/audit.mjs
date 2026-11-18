@@ -3,17 +3,21 @@
 // In the OSM data: turn lanes that do not match the lane count; a lane merging off the edge of the
 // road; turn lanes with no lane count. In what the lane builder draws (server/streets/lanes.mjs), a 5 km
 // square at a time: arrows off the asphalt; lane lines off it; slivers.
+// Where scripts/roads/photo-fit.ts has measured the roads against the photo (roads/photo, or ROADS_PHOTO_DIR),
+// they are drawn on it, as the map draws them; NO_FITS=1 leaves them as the rules put them.
 // Writes scripts/.cache/roads/audit.json (every finding) and audit.geojson (to look at on a map), and
 // prints how many of each kind, by country, with a few places each.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { buildRoads } from '../../server/streets/lanes.mjs'
+import { fitsIn } from '../../server/streets/photoFit.mjs'
 import { BUCKET_ZOOM, ROADS_DIR } from './buckets.mjs'
 
 const only = process.argv[2]?.split(',').map(Number)
 const DIR = join(ROADS_DIR, String(BUCKET_ZOOM))
 const OUT = join(ROADS_DIR, '..', 'scripts', '.cache', 'roads')
+const PHOTO = process.env.NO_FITS === '1' ? null : (process.env.ROADS_PHOTO_DIR ?? join(ROADS_DIR, 'photo'))
 
 const n = 2 ** BUCKET_ZOOM
 const lon = (x) => (x / n) * 360 - 180
@@ -147,7 +151,8 @@ for (const [x, y] of keys) {
   }
   if (ways.size) {
     try {
-      const fc = buildRoads([...ways.values()], [...nodes.values()], box, { laneGraph: true })
+      const fits = PHOTO ? fitsIn(PHOTO, [box[0] - M, box[1] - M / 2, box[2] + M, box[3] + M / 2]) : null
+      const fc = buildRoads([...ways.values()], [...nodes.values()], box, fits ? { laneGraph: true, fits } : { laneGraph: true })
       checkDrawn(fc, box)
       // Where the lanes as a navigator links them break, and where the kerbs step.
       const inBox = (p) => p[0] >= box[0] && p[0] < box[2] && p[1] >= box[1] && p[1] < box[3]

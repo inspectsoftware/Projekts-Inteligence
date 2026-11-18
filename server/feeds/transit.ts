@@ -1,9 +1,12 @@
 import { type TransitNetwork, type TransitVehicle, normaliseGpsFull, normaliseGpsTxt, normalisePieturasCsv, normaliseRigaGps } from '../../shared/adapters/transit'
+import { bearing, haversine } from '../../shared/geo/sphere'
 import { UpstreamError } from '../core/upstream'
 import type { GtfsIndex } from '../transit/gtfs'
-import { lineBearingNear, modeIn, onRouteNear, pathAlong, snapToRoute } from '../transit/match'
+import { type Trail, lineBearingNear, modeIn, onRouteNear, pathAlong, snapToRoute, trailOn, trailStart } from '../transit/match'
+import { onRoads } from '../transit/onRoad'
+import { RowNames } from '../transit/ordinals'
 import { ParkedVehicles } from '../transit/parked'
-import { withoutTwins } from '../transit/twins'
+import { inStepState, withoutTwins } from '../transit/twins'
 import { SCHEDULED_NETWORKS, nameFromTimetable, scheduledVehicles } from '../transit/scheduled'
 import { tripService } from '../transit/service'
 import type { FeedDef } from './types'
@@ -11,31 +14,51 @@ import type { FeedDef } from './types'
 /**
  * Puts each vehicle on the line of the timetable trip it runs, turned the way the line goes there,
  * so buses keep to their streets instead of wandering with the GPS. A vehicle whose trip is unknown,
- * or which is well off its line (a detour), stays where it said it was; one that went on along its
- * line carries the way it went (props.path), for the map to follow the street. Only for networks whose
- * timetable is already loaded: the first refresh after a start goes out unsnapped.
+ * or which is well off its line (a detour), goes on the nearest line of its kind, else the nearest road; one that went on along its
+ * line carries the way it went over its last few fixes (props.path), for the map to follow the street,
+ * every refresh until it moves again, so a map that missed the refresh it moved in has it too. Only for networks whose
+ * timetable is already loaded: until it is, its vehicles go on the nearest road (onRoad.ts).
  */
-function onRoutes(timetable: GtfsIndex, vehicles: TransitVehicle[]): void {
+export function onRoutes(timetable: GtfsIndex, vehicles: TransitVehicle[]): void {
   const now = Date.now()
+  const offLines: TransitVehicle[] = []
   for (const vehicle of vehicles) {
     const { route, trip, start } = vehicle.props
-    const mode = modeIn(timetable, vehicle.props.mode)
+    const mode = modeIn(timetable, vehicle.props.mode, route)
+    // Drawn as what it is: Tallinn's feed still calls the buses on its old trolleybus lines trolleybuses,
+    // Klaipėda's and Šiauliai's the minibuses on their minibus lines buses.
+    vehicle.props.mode = mode as TransitVehicle['props']['mode']
     // A standing vehicle's heading is whatever it last was, and says nothing.
     const moving = (vehicle.spd ?? 0) > 1
-    const snapped = snapToRoute(timetable, { lon: vehicle.lon, lat: vehicle.lat, route, mode, trip, start, ...(moving && vehicle.trk !== undefined && { trk: vehicle.trk }) }, now)
     const before = onLine.get(vehicle.id)
+    // Which way it is going, for telling its side of the street from the other: as it reports while
+    // it moves, else the way it went lately, else the way it was put on its line before. Tallinn's
+    // feed gives no speed: matched without a heading, half its buses were put on the line back the
+    // other way, turned round and on the far side of the street.
+    const heading = moving && vehicle.trk !== undefined ? vehicle.trk : (wentWay(vehicle, now) ?? before?.trk)
+    const snapped = snapToRoute(timetable, { lon: vehicle.lon, lat: vehicle.lat, route, mode, trip, start, ...(heading !== undefined && { trk: heading }) }, now)
     if (!snapped) {
-      // Off its line: a detour round roadworks, or a trip the timetable does not know. Shown where it is.
-      onLine.delete(vehicle.id)
+      // Off its line: a detour round roadworks, or a trip the timetable does not know.
       // Standing with no heading of its own (at its terminus, say): along the nearest of its route's lines.
       if (!moving && !vehicle.trk) vehicle.trk = lineBearingNear(timetable, route, mode, vehicle.lon, vehicle.lat) ?? vehicle.trk
-      // In its lane all the same, where one of its route's lines runs by it its way.
-      const near = onRouteNear(timetable, route, mode, vehicle.lon, vehicle.lat, moving || vehicle.trk ? vehicle.trk : undefined)
+      // On the street all the same, never on the grass beside it: where one of its route's lines runs by
+      // it its way, else the nearest line of any route of its kind running its way (a tram on the
+      // tracks, a bus on a street buses run on). Its way, so it is not drawn on the far side of the street.
+      const trk = heading ?? (vehicle.trk || undefined)
+      const near =
+        onRouteNear(timetable, route, mode, vehicle.lon, vehicle.lat, trk) ??
+        onRouteNear(timetable, route, mode, vehicle.lon, vehicle.lat, trk, NEAR_M) ??
+        onRouteNear(timetable, null, mode, vehicle.lon, vehicle.lat, trk, NEAR_M) ??
+        // None its way, standing: in a yard off its street, its heading the way it drove in (trolleybus 3
+        // in the Art Academy's yard in Rīga, drawn there for minutes). On the nearest line all the same,
+        // turned the line's way. One driving on is left for the road, its own way.
+        (moving ? null : anyWayNear(timetable, route, mode, vehicle))
       if (near) {
-        vehicle.lon = Math.round(near.lon * 1e6) / 1e6
-        vehicle.lat = Math.round(near.lat * 1e6) / 1e6
-        vehicle.trk = near.trk
-        vehicle.props.lane = true
+        putOnLine(timetable, vehicle, near, now)
+      } else {
+        onLine.delete(vehicle.id)
+        // No line of its kind near (its lines not on the streets yet, a detour): on the nearest road it drives on.
+        offLines.push(vehicle)
       }
       continue
     }
@@ -45,29 +68,84 @@ function onRoutes(timetable: GtfsIndex, vehicles: TransitVehicle[]): void {
     if (sameLine && moved < 0 && moved > -BACKTRACK_M) {
       // A few metres back along the line is the GPS wavering at a stop: it stays where it was.
       Object.assign(vehicle, { lon: before.lon, lat: before.lat, trk: before.trk })
+      // Still in its lane: drawn off it for a refresh, the map shifted it sideways and back.
+      if (timetable.onStreets?.[snapped.shape]) vehicle.props.lane = true
+      carryPath(vehicle, before.line, before.trail, before.along, now)
       before.at = now
       continue
     }
     vehicle.lon = Math.round(snapped.lon * 1e6) / 1e6
     vehicle.lat = Math.round(snapped.lat * 1e6) / 1e6
     vehicle.trk = snapped.trk
-    if (sameLine && moved > 0 && moved < MAX_STEP_M) {
-      const path = pathAlong(timetable.shapes[snapped.shape], before.along, snapped.along)
-      if (path.length > 2) vehicle.props.path = path.map(([lon, lat]) => [Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6])
-    }
+    // On along the same line: its trail goes on; turned round, a new trip or a jump: it starts again here.
+    const trail = sameLine && moved >= 0 && moved < MAX_STEP_M ? trailOn(before.trail, snapped.along, now) : trailOn([], snapped.along, now)
+    carryPath(vehicle, timetable.shapes[snapped.shape], trail, snapped.along, now)
     // Never past its next stop or traffic signal: it may stand there, and the map must not show it already gone on.
     const aheadTo = Math.min(snapped.along + AHEAD_M, snapped.nextStop ?? Infinity, (snapped.nextSignal ?? Infinity) - STOP_LINE_M)
     const ahead = aheadTo - snapped.along > 2 ? pathAlong(timetable.shapes[snapped.shape], snapped.along, aheadTo) : []
     if (ahead.length >= 2) vehicle.props.ahead = ahead.map(([lon, lat]) => [Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6])
     // On a line put on the streets it already stands in its lane.
     if (timetable.onStreets?.[snapped.shape]) vehicle.props.lane = true
-    onLine.set(vehicle.id, { line: timetable.shapes[snapped.shape], along: snapped.along, lon: vehicle.lon, lat: vehicle.lat, trk: vehicle.trk, at: now })
+    onLine.set(vehicle.id, { line: timetable.shapes[snapped.shape], along: snapped.along, lon: vehicle.lon, lat: vehicle.lat, trk: vehicle.trk, at: now, trail })
+  }
+  // Driving on where no road is near either (a tram, a yard the roads folder does not have): on the
+  // nearest line any way, still turned its own way, rather than on the grass where its GPS put it.
+  for (const vehicle of onRoads(offLines, now)) {
+    const near = anyWayNear(timetable, vehicle.props.route, vehicle.props.mode, vehicle)
+    if (near) putOnLine(timetable, vehicle, { ...near, trk: vehicle.trk ?? near.trk }, now)
   }
   for (const [id, last] of onLine) if (now - last.at > 10 * 60_000) onLine.delete(id)
+  for (const [id, last] of wentFrom) if (now - last.at > 10 * 60_000) wentFrom.delete(id)
+}
+
+/** The nearest of its route's lines within NEAR_M, else of any route of its kind, whichever way it runs. */
+function anyWayNear(timetable: GtfsIndex, route: string | null, mode: string, { lon, lat }: TransitVehicle): ReturnType<typeof onRouteNear> {
+  return onRouteNear(timetable, route, mode, lon, lat, undefined, NEAR_M) ?? onRouteNear(timetable, null, mode, lon, lat, undefined, NEAR_M)
+}
+
+/** Puts a vehicle off its trip's line on another line near it, in its lane, turned `near.trk`. */
+function putOnLine(timetable: GtfsIndex, vehicle: TransitVehicle, near: NonNullable<ReturnType<typeof onRouteNear>>, now: number): void {
+  const before = onLine.get(vehicle.id)
+  vehicle.lon = Math.round(near.lon * 1e6) / 1e6
+  vehicle.lat = Math.round(near.lat * 1e6) / 1e6
+  vehicle.trk = near.trk
+  vehicle.props.lane = true
+  // Two fixes running on along the same line: the way between them along it, as for a vehicle on its trip.
+  const line = timetable.shapes[near.shape]
+  const moved = before && before.line === line ? near.along - before.along : -1
+  const trail = moved >= 0 && moved < MAX_STEP_M ? trailOn(before!.trail, near.along, now) : trailOn([], near.along, now)
+  carryPath(vehicle, line, trail, near.along, now)
+  onLine.set(vehicle.id, { line, along: near.along, lon: vehicle.lon, lat: vehicle.lat, trk: vehicle.trk, at: now, trail })
+}
+
+/** The way a vehicle went along its line over its last few fixes, up to `to` metres along it (props.path), where it went any way. */
+function carryPath(vehicle: TransitVehicle, line: Float64Array, trail: Trail, to: number, now: number): void {
+  const from = trailStart(trail, now)
+  if (!(to > from && to - from < MAX_STEP_M)) return
+  const path = pathAlong(line, from, to)
+  if (path.length >= 2) vehicle.props.path = path.map(([lon, lat]) => [Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6])
+}
+
+/** Where each vehicle was when last seen moving on: its GPS, before it is put on its line. */
+const wentFrom = new Map<string, { lon: number; lat: number; at: number; trk?: number }>()
+/** Moved this far, the way it went says which way it is going; less is GPS wander. */
+const WENT_M = 20
+/** Older than this, where it was says nothing of where it is going now: it may have turned round. */
+const WENT_MS = 120_000
+
+/** Which way a vehicle went since it was last seen well away from here, or undefined. */
+function wentWay(vehicle: TransitVehicle, now: number): number | undefined {
+  const from = wentFrom.get(vehicle.id)
+  if (from && now - from.at < WENT_MS && haversine(from.lon, from.lat, vehicle.lon, vehicle.lat) < WENT_M) return from.trk
+  const trk = from && now - from.at < WENT_MS ? bearing(from.lon, from.lat, vehicle.lon, vehicle.lat) : undefined
+  wentFrom.set(vehicle.id, { lon: vehicle.lon, lat: vehicle.lat, at: now, trk })
+  return trk
 }
 
 /** Where each vehicle was last put on its line, so the next refresh knows which way, and how far, it went. */
-const onLine = new Map<string, { line: Float64Array; along: number; lon: number; lat: number; trk: number; at: number }>()
+const onLine = new Map<string, { line: Float64Array; along: number; lon: number; lat: number; trk: number; at: number; trail: Trail }>()
+/** Off its trip's line, a vehicle this near a line of its kind is put on it: GPS beside the street, a depot's yard. */
+const NEAR_M = 80
 /** Where a vehicle waits short of a traffic signal: carrying it on ends there, red or green, until a fix says it went through. */
 const STOP_LINE_M = 6
 /** Further back than this along its line is not jitter: the vehicle turned round, or a new trip began. */
@@ -102,6 +180,8 @@ async function aggregated(http: Parameters<FeedDef['load']>[0]['http']): Promise
     for (const [id, list] of byNetwork) {
       const timetable = tripService.loadedFor(id)
       if (timetable) onRoutes(timetable, list)
+      // No timetable for it here (intercity and regional lines), or not read yet: on the nearest road buses drive on.
+      else onRoads(list)
     }
     aggregate = { at, vehicles, text }
   } catch (err) {
@@ -113,6 +193,9 @@ async function aggregated(http: Parameters<FeedDef['load']>[0]['http']): Promise
 }
 
 const parked = new ParkedVehicles()
+/** Route-less vehicles keeping in step with another network's, between refreshes (twins.ts). */
+const inStep = inStepState()
+const rowNames = new RowNames()
 
 /** The last heading each vehicle had while moving, kept for when it stands and its feed says none, or 0. */
 const lastHeading = new Map<string, { trk: number; at: number }>()
@@ -147,7 +230,7 @@ const KEEP_MS = 60_000
 // marsruti.lv/rigasmikroautobusi carries the same regional buses as LSA, so it is left out.
 // Checked on 2026-11-09 and not published: Daugavpils, Jelgava, Jūrmala, Ventspils, Valmiera,
 // Šiauliai, Marijampolė, Utena, Tartu, Pärnu.
-const NETWORKS: readonly (TransitNetwork & { url: string; format?: 'full' | 'riga' })[] = [
+export const NETWORKS: readonly (TransitNetwork & { url: string; format?: 'full' | 'riga' })[] = [
   { id: 'riga', name: 'Rīga', url: 'https://www.stops.lt/rigaapp/read.php?gps', format: 'riga' },
   { id: 'liepaja', name: 'Liepāja', url: 'https://marsruti.lv/liepaja/gps.txt' },
   { id: 'rezekne', name: 'Rēzekne', url: 'https://marsruti.lv/rezekne/gps.txt' },
@@ -159,6 +242,8 @@ const NETWORKS: readonly (TransitNetwork & { url: string; format?: 'full' | 'rig
   { id: 'panevezys', name: 'Panevėžys', url: 'https://www.stops.lt/panevezys/gps.txt' },
   { id: 'taurage', name: 'Tauragė region', url: 'https://www.stops.lt/taurage/gps.txt' },
   { id: 'dzukija', name: 'Druskininkai and Alytus region', url: 'https://www.stops.lt/druskininkai/gps.txt' },
+  // BBus: Palanga's town buses and some intercity ones (pieturas.lv's "ltbbus-gps" is this file).
+  { id: 'bbus', name: 'BBus', url: 'https://www.stops.lt/LVA/gps.txt' },
   // gps_full.txt also says which timetable trip each vehicle runs, and Kaunas and Alytus put next
   // to nothing in gps.txt and their whole fleet in gps_full.txt.
   { id: 'kaunas', name: 'Kaunas', url: 'https://www.stops.lt/kaunas/gps_full.txt', format: 'full' },
@@ -192,8 +277,12 @@ export const transitFeed: FeedDef = {
         const text = await http.text(network.url, { timeoutMs: 6000 })
         const parse = network.format === 'full' ? normaliseGpsFull : network.format === 'riga' ? normaliseRigaGps : normaliseGpsTxt
         const vehicles = parse(text, network, Date.now())
+        // Named by their rows (no fleet numbers): each keeps its name by where it was, before anything goes by names.
+        rowNames.keep(vehicles, Date.now())
         const timetable = tripService.loadedFor(network.id)
         if (timetable) onRoutes(timetable, vehicles)
+        // Its timetable still being read (the first minutes after a start): on the road meanwhile, not off it.
+        else onRoads(vehicles)
         return vehicles
       }),
     )
@@ -234,7 +323,7 @@ export const transitFeed: FeedDef = {
     // Parked over five minutes: off the map until it drives off. The timetable's vehicles never park.
     const moving = new Set(parked.shown(entities.filter((vehicle) => !vehicle.props.scheduled), now))
     // And each vehicle once: twins of one route side by side are one (server/transit/twins.ts).
-    const shown = withoutTwins(entities.filter((vehicle) => vehicle.props.scheduled || moving.has(vehicle)))
+    const shown = withoutTwins(entities.filter((vehicle) => vehicle.props.scheduled || moving.has(vehicle)), inStep)
     // One network being down should not blank the others; all of them down is a failed refresh.
     if (failures === NETWORKS.length) throw new UpstreamError('network', 'No public transport network could be reached')
     return { shape: 'entities', entities: shown }

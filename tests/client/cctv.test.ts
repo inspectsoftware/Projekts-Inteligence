@@ -26,16 +26,21 @@ const CAMS = [
 
 const ids = (cams: Cam[]) => cams.map((each) => each.id)
 
+const ALL = ['LV', 'EE', 'LT'] as const
+
 describe('camera filter', () => {
-  it('keeps the road cameras apart and puts views with a picture first', () => {
-    expect(ids(pickCams(CAMS, { roads: false, country: 'all', query: '' }))).toEqual(['square', 'park', 'tower', 'port', 'waterfall'])
-    expect(ids(pickCams(CAMS, { roads: true, country: 'all', query: '' }))).toEqual(['A1 303,6'])
+  it('keeps the road cameras apart, or puts them after the views, and puts views with a picture first', () => {
+    expect(ids(pickCams(CAMS, { kind: 'views', countries: ALL, query: '' }))).toEqual(['square', 'park', 'tower', 'port', 'waterfall'])
+    expect(ids(pickCams(CAMS, { kind: 'roads', countries: ALL, query: '' }))).toEqual(['A1 303,6'])
+    expect(ids(pickCams(CAMS, { kind: 'all', countries: ALL, query: '' }))).toEqual(['square', 'park', 'tower', 'port', 'waterfall', 'A1 303,6'])
   })
 
-  it('filters by country, and by name or place whatever the accents', () => {
-    expect(ids(pickCams(CAMS, { roads: false, country: 'EE', query: '' }))).toEqual(['tower'])
-    expect(ids(pickCams(CAMS, { roads: false, country: 'all', query: ' kuldiga ' }))).toEqual(['waterfall'])
-    expect(ids(pickCams(CAMS, { roads: false, country: 'LV', query: 'PAR' }))).toEqual(['park'])
-    expect(pickCams(CAMS, { roads: true, country: 'LV', query: '' })).toEqual([])
+  it('filters by several countries, and by name or place whatever the accents', () => {
+    expect(ids(pickCams(CAMS, { kind: 'views', countries: ['EE'], query: '' }))).toEqual(['tower'])
+    expect(ids(pickCams(CAMS, { kind: 'all', countries: ['EE', 'LT'], query: '' }))).toEqual(['tower', 'A1 303,6'])
+    expect(pickCams(CAMS, { kind: 'all', countries: [], query: '' })).toEqual([])
+    expect(ids(pickCams(CAMS, { kind: 'views', countries: ALL, query: ' kuldiga ' }))).toEqual(['waterfall'])
+    expect(ids(pickCams(CAMS, { kind: 'views', countries: ['LV'], query: 'PAR' }))).toEqual(['park'])
+    expect(pickCams(CAMS, { kind: 'roads', countries: ['LV'], query: '' })).toEqual([])
   })
 })

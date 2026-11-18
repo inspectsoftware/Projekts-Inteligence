@@ -1,6 +1,8 @@
 import type { FeedId } from '../../shared/feeds'
 import { isHistoryFeed } from '../../shared/history'
+import { pickQuery } from '../../shared/transitPick'
 import { layersFedBy } from '../layers/registry'
+import { transitPick, useLayers } from '../state/layers'
 import { useFeeds } from '../state/feeds'
 import { frameTime, useRewind } from '../state/rewind'
 import { FeedError, fetchFeed, fetchHistoryFrame } from './api'
@@ -56,7 +58,9 @@ async function poll(id: FeedId, job: Job): Promise<void> {
       })
       return
     }
-    const result = await fetchFeed(id, job.etag, controller.signal)
+    // Only the kinds and towns of public transport being shown are sent (shared/transitPick.ts).
+    const query = id === 'transit' ? `?pick=${encodeURIComponent(pickQuery(transitPick(useLayers.getState())))}` : ''
+    const result = await fetchFeed(id, job.etag, controller.signal, query)
     if (jobs.get(id) !== job) return
     job.failures = 0
     const status = result.stale ? 'stale' : 'ok'
@@ -132,6 +136,17 @@ useRewind.subscribe((state, before) => {
     job.etag = null
     void poll(id, job)
   }
+})
+
+// Another kind or town of public transport picked: asked for again at once, not at the next poll.
+useLayers.subscribe((state, before) => {
+  if (state.hiddenModes === before.hiddenModes && state.modeRegion === before.modeRegion) return
+  const job = jobs.get('transit')
+  if (!job || useRewind.getState().at !== null) return
+  if (job.timer) clearTimeout(job.timer)
+  job.timer = null
+  job.controller?.abort()
+  void poll('transit', job)
 })
 
 document.addEventListener('visibilitychange', () => {

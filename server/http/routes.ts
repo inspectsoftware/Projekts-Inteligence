@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -16,13 +17,18 @@ import { cameraFrame } from '../feeds/roads'
 import type { FeedDef } from '../feeds/types'
 import { PlaceBusy, createPlaceLookup } from './place'
 import { RadioBusy, createRadioSearch } from './radio'
-import { clientAddress, forwardedChain, forwardedShape, proxyHops, rateLimit } from './ratelimit'
+import { clientAddress, forwardedChain, forwardedShape, proxyHops, rateLimit, socketAddress } from './ratelimit'
 import { type Room, bannedFrom, createRoom, ownerFrom } from './room'
 import { ViewBusy, createViewAircraft } from './viewAircraft'
 import type { VehicleFix } from '../transit/match'
 import { tripService } from '../transit/service'
 import { STREETS_TILE_ZOOM, streetTile, streetsVersion, tileBounds } from '../streets/detailed'
 import { BALTIC_BBOX } from '../../shared/region'
+import type { TransitVehicle } from '../../shared/adapters/transit'
+import { parsePick, pickQuery, picked, servedCounts } from '../../shared/transitPick'
+import type { CommunityStore } from '../community/store'
+import { findDataDir } from '../paths'
+import { communityRoutes } from './community'
 
 export interface ApiDeps {
   build: BuildInfo
@@ -33,6 +39,32 @@ export interface ApiDeps {
   history?: History
   /** Overridable for tests. */
   room?: Room
+  /** The store of deals visitors add, or how to open it. Overridable for tests. */
+  community?: CommunityStore | (() => Promise<CommunityStore>)
+}
+
+const RETRY_OPEN_MS = 60_000
+
+/**
+ * Opens the store the first time a deal is asked for, not at start-up: node:sqlite takes a moment
+ * to load and warns that it is experimental, and the host starts the process on demand. A store
+ * that would not open is tried again a minute later.
+ */
+export function lazyStore(open: () => Promise<CommunityStore>, now: () => number = Date.now): () => Promise<CommunityStore> {
+  let pending: Promise<CommunityStore> | null = null
+  let failedAt: number | null = null
+  return () => {
+    if (pending && failedAt !== null && now() - failedAt >= RETRY_OPEN_MS) pending = null
+    if (!pending) {
+      failedAt = null
+      pending = open()
+      pending.catch((err: unknown) => {
+        failedAt = now()
+        console.warn('[pwh] deals store unavailable:', err instanceof Error ? err.message : err)
+      })
+    }
+    return pending
+  }
 }
 
 function missingKey(def: FeedDef, env: NodeJS.ProcessEnv): boolean {
@@ -93,14 +125,15 @@ export function apiRoutes(deps: ApiDeps): Hono {
     const vehicle = entities.find((entity) => entity.id === id)
     if (!vehicle) return c.json({ error: 'not_found' }, 404)
     const props = vehicle.props as Record<string, unknown>
-    const network = feed === deps.feeds.trains ? (props.operator === 'elron' ? 'elron' : 'trains') : id.split(':')[1]
+    // A train's timetable is its operator's: Elron's, LTG Link's (service.ts "ltg"), else Vivi's.
+    const network = feed === deps.feeds.trains ? (props.operator === 'elron' || props.operator === 'ltg' ? props.operator : 'trains') : id.split(':')[1]
     const number = typeof props.number === 'string' ? props.number : undefined
     const fix: VehicleFix = {
       lon: vehicle.lon,
       lat: vehicle.lat,
       // A train's route is its line's name; Elron's line is its number (E35), which its timetable knows it by.
-      route: network === 'elron' ? (number ?? null) : typeof props.route === 'string' && network !== 'trains' ? props.route : null,
-      mode: network === 'trains' || network === 'elron' ? 'rail' : String(props.mode),
+      route: network === 'elron' || network === 'ltg' ? (number ?? null) : typeof props.route === 'string' && network !== 'trains' ? props.route : null,
+      mode: feed === deps.feeds.trains ? 'rail' : String(props.mode),
       trip: typeof props.trip === 'string' ? props.trip : number,
       start: typeof props.start === 'number' ? props.start : undefined,
     }
@@ -157,7 +190,22 @@ export function apiRoutes(deps: ApiDeps): Hono {
       return c.json({ error: 'unavailable', message: err.message }, 503)
     }
 
-    const { snapshot } = hit
+    // Public transport cut down to the kinds and regions the client asked for (shared/transitPick.ts).
+    const pickText = id === 'transit' ? c.req.query('pick') : undefined
+    const pick = pickText === undefined ? null : parsePick(pickText)
+    if (pickText !== undefined && !pick) return c.json({ error: 'bad_request' }, 400)
+    const snapshot = pick
+      ? hit.snapshot.derived(pickQuery(pick), (payload) =>
+          payload.shape === 'entities'
+            ? {
+                ...payload,
+                entities: payload.entities.filter((vehicle) => picked(vehicle as TransitVehicle, pick)),
+                // How many of each kind each town runs, out of the whole feed: the menu offers a town only for a kind it has.
+                served: servedCounts(payload.entities as TransitVehicle[]),
+              }
+            : payload,
+        )
+      : hit.snapshot
     c.header(FEED_HEADERS.serverTime, String(Date.now()))
     c.header(FEED_HEADERS.stale, hit.stale ? '1' : '0')
     c.header(FEED_HEADERS.nextPoll, String(Math.round(hit.nextPollMs)))
@@ -212,8 +260,8 @@ export function apiRoutes(deps: ApiDeps): Hono {
     const [bw, bs, be, bn] = BALTIC_BBOX
     if (e < bw || w > be || n < bs || s > bn) return c.json({ error: 'not_found' }, 404)
     // A browser keeps a tile and asks whether it is still current: unchanged until the roads, the
-    // fixes to them or the builder change, and then at once.
-    const etag = `"${streetsVersion()}"`
+    // fixes to them, the builder or the photo fits round this tile change, and then at once.
+    const etag = `"${streetsVersion(undefined, undefined, [z, x, y])}"`
     if (c.req.header('if-none-match') === etag) return c.body(null, 304)
     let gz: Buffer | null
     try {
@@ -363,6 +411,27 @@ export function apiRoutes(deps: ApiDeps): Hono {
     if ('refused' in result) return c.json({ error: result.refused }, result.refused === 'too_fast' ? 429 : result.refused === 'banned' ? 403 : 400)
     return c.json(result)
   })
+
+  const community = deps.community
+  api.route(
+    '/',
+    communityRoutes({
+      store:
+        typeof community === 'function'
+          ? lazyStore(community)
+          : community
+            ? () => Promise.resolve(community)
+            : lazyStore(() => import('../community/store').then((m) => m.openCommunityStore(join(findDataDir(deps.env), 'community.sqlite'), Date.now, undefined, deps.env.COMMUNITY_SALT || undefined))),
+      visitor,
+      address: (c) => clientAddress(c, hops) ?? socketAddress(c) ?? 'direct',
+      // Without PROXY_HOPS the forwarded header is the caller's own word, so reports go by the socket:
+      // behind a proxy that is the proxy for everyone, and reports alone never hide a deal.
+      reporter: (c) => (hops > 0 ? clientAddress(c, hops) : null) ?? socketAddress(c) ?? 'direct',
+      owner: ownerFrom(deps.env),
+      limit,
+      env: deps.env,
+    }),
+  )
 
   api.all('*', (c) => c.json({ error: 'not_found' }, 404))
 

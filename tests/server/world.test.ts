@@ -60,6 +60,19 @@ describe('public transport positions', () => {
     expect(vilnius).toMatchObject([{ props: { mode: 'trolleybus', route: '2', network: 'Vilnius' } }])
   })
 
+  it("takes Panevėžys's fleet number a column later, and gives two buses under one number (Tauragė) an id each", () => {
+    const panevezys = normaliseGpsTxt('2,15,24370178,55749550,26,172,,2186,', { id: 'panevezys', name: 'Panevėžys' }, NOW)
+    expect(panevezys).toMatchObject([{ id: 'transit:panevezys:2186', props: { vehicle: '2186' } }])
+    const taurage = normaliseGpsTxt('2,J2,22765364,55077320,38,258,14,\n2,S6,22202610,55486173,0,352,14,', { id: 'taurage', name: 'Tauragė' }, NOW)
+    expect(taurage.map((vehicle) => vehicle.id)).toEqual(['transit:taurage:14-J2', 'transit:taurage:14-S6'])
+    // The same ids whatever the order of the rows; the one left alone under it is the number itself.
+    const swapped = normaliseGpsTxt('2,S6,22202610,55486173,0,352,14,\n2,J2,22765364,55077320,38,258,14,', { id: 'taurage', name: 'Tauragė' }, NOW)
+    expect(swapped.map((vehicle) => vehicle.id)).toEqual(['transit:taurage:14-S6', 'transit:taurage:14-J2'])
+    expect(normaliseGpsTxt('2,S6,22202610,55486173,0,352,14,', { id: 'taurage', name: 'Tauragė' }, NOW)[0].id).toBe('transit:taurage:14')
+    // No number at all (Rēzekne): by its row on its route.
+    expect(normaliseGpsTxt('2,15,27338208,56506758,0,18,,', { id: 'rezekne', name: 'Rēzekne' }, NOW)[0].id).toBe('transit:rezekne:2-15-1')
+  })
+
   it('reads the gps_full.txt that Kaunas and Alytus publish, header row and all', () => {
     const text = [
       'Transportas,Marsrutas,Grafikas,MasinosNumeris,Ilguma,Platuma,Greitis,Azimutas,ReisoPradziaMinutemis,NuokrypisSekundemis,SekanciosStotelesNum,AtvykimoLaikasSekundemis,KryptiesPavadinimas,',
@@ -115,6 +128,13 @@ describe('place lookup', () => {
     expect(await lookup.at(21.0102, 56.5203, 10, 'en')).toBe(first)
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     expect(String(fetchImpl.mock.calls[0][0])).toMatch(/^https:\/\/nominatim\.openstreetmap\.org\/reverse\?/)
+  })
+
+  it('says when a place has no name of its own, so a house number is not offered for reviews', async () => {
+    const house = { ...place, name: '', display_name: '12, Brīvības iela, Rīga, Latvia', addresstype: 'building', osm_type: 'way', osm_id: 42 }
+    const info = await createPlaceLookup(async () => json(house), () => NOW).at(24.12, 56.95, 18, 'en')
+    expect(info).toMatchObject({ name: '12', named: false, kind: 'building' })
+    expect((await createPlaceLookup(async () => json(place), () => NOW).at(21, 56.5, 10, 'en'))?.named).toBe(true)
   })
 
   it('adds political facts from Wikidata in the reader’s language, and leaves out what has no name', async () => {

@@ -9,8 +9,9 @@ import { MapButtons } from './ui/MapButtons'
 import { PoliticsPage } from './ui/PoliticsPage'
 import { RewindBar } from './ui/RewindBar'
 import { onPoliticsPage } from './ui/politics'
-import { NavBar } from './ui/NavBar'
-import { DesktopBar, TopBar } from './ui/TopBar'
+import { SideMenu } from './ui/SideMenu'
+import { TopBar } from './ui/TopBar'
+import { ViewDock } from './ui/ViewDock'
 import { WalkPanel } from './ui/WalkPanel'
 import { WindowLayer } from './ui/windows/WindowLayer'
 
@@ -26,18 +27,19 @@ export default function App() {
   return (
     <div className="relative h-full w-full overflow-hidden">
       <MapView />
-      {/* Phones get the top bar and the taskbar; a wide screen the floating bars instead. */}
+      {/* Phones get the top bar and the taskbar; a wide screen the side menu and the View corner instead. */}
       <TopBar />
-      <DesktopBar />
       <Dock />
-      <NavBar />
       <RewindBar />
       <MapButtons />
       <Hud />
+      <ViewDock />
       <WalkPanel />
       <WindowLayer />
       {/* After the windows, so the credits the licences ask for are never covered by one. */}
       <Attribution />
+      {/* Over the windows: the menu floats beside them, and a phone's drawer covers the sheet. */}
+      <SideMenu />
       <CommandPalette />
     </div>
   )

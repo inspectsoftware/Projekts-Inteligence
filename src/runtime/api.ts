@@ -18,10 +18,10 @@ export class FeedError extends Error {
   }
 }
 
-/** One poll of a feed. Sends the validator of the copy we hold, so an unchanged feed costs no body. */
-export async function fetchFeed(id: FeedId, etag: string | null, signal: AbortSignal): Promise<FeedFetch> {
+/** One poll of a feed. Sends the validator of the copy we hold, so an unchanged feed costs no body. `query`: "?pick=…" or "". */
+export async function fetchFeed(id: FeedId, etag: string | null, signal: AbortSignal, query = ''): Promise<FeedFetch> {
   const sentAt = performance.now()
-  const res = await fetch(`/api/feed/${id}`, {
+  const res = await fetch(`/api/feed/${id}${query}`, {
     signal,
     // We do our own revalidation; the HTTP cache would hide the 304 and its fresh headers.
     cache: 'no-store',

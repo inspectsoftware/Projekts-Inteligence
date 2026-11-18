@@ -298,6 +298,8 @@ export type PlaceFact = keyof typeof PLACE_FACTS
 /** What is known about a place anywhere on Earth (GET /api/place). */
 export interface PlaceInfo {
   name: string
+  /** OpenStreetMap gave it a name; without one, `name` is the first part of the address, often a house number. */
+  named?: boolean
   /** What it is, in OpenStreetMap's word: "village", "city", "state", "country"... */
   kind: string
   display: string
@@ -390,7 +392,8 @@ export interface TvNow {
 
 /** What a feed delivers. One entity list cannot describe orbits, hexes or news, hence the union. */
 export type FeedPayload =
-  | { shape: 'entities'; entities: Entity[] }
+  // served: public transport cut down to a pick (shared/transitPick.ts) counts each "mode|network" of the whole feed.
+  | { shape: 'entities'; entities: Entity[]; served?: Record<string, number> }
   | { shape: 'elements'; sats: OrbitalElement[] }
   | { shape: 'cells'; windowStart: number; cells: GpsCell[] }
   | { shape: 'warnings'; warnings: WeatherWarning[] }

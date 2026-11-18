@@ -127,8 +127,13 @@ export function Stage({ channel, now, waiting }: StageProps & { waiting: boolean
         <p className={NOTE}>{t('Finding the broadcast…')}</p>
       ) : (
         <button type="button" onClick={() => watch(channel.id)} aria-label={t('Play {name}', { name: channel.name })} className="group relative grid h-full w-full place-items-center text-fg-dim hover:text-accent">
-          {players[0].poster && <img src={players[0].poster} alt="" className="absolute inset-0 h-full w-full object-cover opacity-60" />}
-          <span className="relative border border-line-strong bg-ink-900/80 px-3 py-1.5 text-[10px] tracking-[0.2em] uppercase group-hover:border-accent">{t('Play')}</span>
+          {players[0].poster && <img src={players[0].poster} alt="" className="absolute inset-0 h-full w-full object-cover opacity-70" />}
+          {/* The same round play mark as the cameras'. */}
+          <span className="relative grid h-14 w-14 place-items-center rounded-full bg-ink-950/70 text-fg-strong backdrop-blur-sm transition-transform group-hover:scale-105">
+            <svg viewBox="0 0 16 16" aria-hidden="true" className="ml-0.5 h-6 w-6 fill-current">
+              <path d="M5 3.2v9.6L12.6 8z" />
+            </svg>
+          </span>
         </button>
       )}
     </Frame>

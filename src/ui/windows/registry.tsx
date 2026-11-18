@@ -15,7 +15,7 @@ import { StatusPanel } from '../StatusPanel'
 import { useChat } from './chat/store'
 import { ConsoleWindow } from './ConsoleWindow'
 import type { Placement, Size } from './geometry'
-import { CctvWindow, ChatWindow, CountryWindow, DisplayWindow, IntelWindow, MilitaryWindow, NoticesWindow, RadioWindow, SyncWindow, TransportWindow, TvWindow } from './lazy'
+import { CctvWindow, ChatWindow, CountryWindow, DealsWindow, DisplayWindow, IntelWindow, MilitaryWindow, NoticesWindow, RadioWindow, SyncWindow, TransportWindow, TvWindow } from './lazy'
 import { useIntelBadge } from './intel'
 import { useMilitaryBadge } from './military/badge'
 
@@ -111,6 +111,8 @@ export const WINDOWS: readonly WindowDef[] = [
     // Room for the note on where the satellite base stops being sharp, the longest of the four, and for who the reader is.
     height: 440,
     resizable: { min: { w: 340, h: 160 }, max: { w: 520, h: 800 } },
+    // The View corner (bottom left) and the phone's menu open it; the taskbar has no button of its own for it.
+    hideInDock: true,
     component: DisplayWindow,
   },
   {
@@ -187,8 +189,9 @@ export const WINDOWS: readonly WindowDef[] = [
   },
   {
     id: 'intel',
-    title: t('Intel feed'),
-    short: t('Intel'),
+    // Called the Intel feed until people asked what that was: it is security news, rated.
+    title: t('Security news'),
+    short: t('dock::News'),
     icon: 'M3 4h10M3 8h10M3 12h6',
     defaultOpen: false,
     // Raised off the bottom edge: on wide screens the data credits fill that corner.
@@ -274,6 +277,19 @@ export const WINDOWS: readonly WindowDef[] = [
     component: RadioWindow,
   },
   {
+    id: 'deals',
+    title: t('Deals'),
+    short: t('dock::Deals'),
+    icon: 'M2.5 2.5h5.2l5.8 5.8-5.2 5.2-5.8-5.8zM5.25 5.25h.01',
+    defaultOpen: false,
+    placement: { corner: 'tl', dx: 324, dy: 52 },
+    width: 400,
+    // Room for the search, both switches and a page of deals, or the whole form without scrolling.
+    height: 520,
+    resizable: { min: { w: 300, h: 260 }, max: { w: 640, h: 1000 } },
+    component: DealsWindow,
+  },
+  {
     id: 'chat',
     title: t('Chat'),
     short: t('dock::Chat'),
@@ -301,14 +317,14 @@ export const WINDOWS: readonly WindowDef[] = [
     component: ConsoleWindow,
   },
   // Last, though it has no place in the taskbar: until it is raised, a window is drawn over the ones
-  // listed before it, and this one opens on top of the Intel feed.
+  // listed before it, and this one opens on top of Security news.
   {
     id: 'inspector',
     title: t('Inspector'),
     short: t('Insp'),
     icon: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.5 10.5L14 14',
     defaultOpen: false,
-    // Under Situation, over the Intel feed's slot: off the map, and clear of the data credits.
+    // Under Situation, over the Security news slot: off the map, and clear of the data credits.
     placement: { corner: 'br', dx: 12, dy: 180 },
     width: 380,
     height: 600,

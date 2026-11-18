@@ -9,7 +9,7 @@ import { IconLayer } from '@deck.gl/layers'
 export type PinKind = 'bus' | 'trolleybus' | 'tram' | 'minibus' | 'train'
 
 /** 24-unit pictograms, drawn white, their holes cut (even-odd). */
-const GLYPH: Record<PinKind, string> = {
+export const GLYPH: Record<PinKind, string> = {
   bus: 'M6 3h12a2 2 0 0 1 2 2v11a2 2 0 0 1-1 1.7V20h-2.5v-2h-9v2H5v-2.3A2 2 0 0 1 4 16V5a2 2 0 0 1 2-2zm0 3v5h12V6zm1 8.2a1.3 1.3 0 1 0 2.6 0 1.3 1.3 0 1 0-2.6 0zm7.4 0a1.3 1.3 0 1 0 2.6 0 1.3 1.3 0 1 0-2.6 0z',
   trolleybus:
     'M7.6 1.2l3.2 4.3H9.3L6.3 2zm4.6 0l3.2 4.3h-1.5L10.9 2zM6 6h12a2 2 0 0 1 2 2v9a2 2 0 0 1-1 1.7V21h-2.5v-2h-9v2H5v-2.3A2 2 0 0 1 4 17V8a2 2 0 0 1 2-2zm0 2.5v4h12v-4zm1 7a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0zm7.6 0a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0z',

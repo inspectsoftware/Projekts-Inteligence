@@ -1,5 +1,6 @@
 import { type CustomLayerInterface, type CustomRenderMethodInput, type GeoJSONFeature, type Map as MapLibreMap, MercatorCoordinate } from 'maplibre-gl'
 import { OWN_SOURCE } from './ownStyle'
+import { ownFeatures } from './ownFeatures'
 import type { MapTheme } from './style'
 
 /**
@@ -189,6 +190,41 @@ export function nearest(segments: readonly Segment[], x: number, y: number): { s
   return best
 }
 
+/** The side of a square of segmentsNear's grid, metres: more than any question asked of the segments reaches (40 m). */
+const CELL_M = 50
+
+/**
+ * The segments within CELL_M of a point at least, in their own order, so that each question gives
+ * what it would of them all: asked of every segment in a tilted view, thousands, for every light
+ * and every step a pole moves, a rebuild took 80 ms.
+ */
+function segmentsNear(segments: readonly Segment[]): (x: number, y: number) => Segment[] {
+  const grid = new Map<string, number[]>()
+  segments.forEach((s, i) => {
+    for (let cx = Math.floor(Math.min(s.ax, s.bx) / CELL_M); cx <= Math.floor(Math.max(s.ax, s.bx) / CELL_M); cx++) {
+      for (let cy = Math.floor(Math.min(s.ay, s.by) / CELL_M); cy <= Math.floor(Math.max(s.ay, s.by) / CELL_M); cy++) {
+        const key = `${cx},${cy}`
+        const list = grid.get(key)
+        if (list) list.push(i)
+        else grid.set(key, [i])
+      }
+    }
+  })
+  const around = new Map<string, Segment[]>()
+  return (x, y) => {
+    const [cx, cy] = [Math.floor(x / CELL_M), Math.floor(y / CELL_M)]
+    const key = `${cx},${cy}`
+    let found = around.get(key)
+    if (!found) {
+      const ids = new Set<number>()
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const i of grid.get(`${cx + dx},${cy + dy}`) ?? []) ids.add(i)
+      found = [...ids].sort((a, b) => a - b).map((i) => segments[i])
+      around.set(key, found)
+    }
+    return found
+  }
+}
+
 /** Where one part stands: its foot (metres from the origin, and the ground's height) and which way its +x faces, radians from east. */
 interface Placement {
   x: number
@@ -208,8 +244,9 @@ export function placeFurniture(
   segments: readonly Segment[],
 ): Placement[] {
   const out: Placement[] = []
+  const nearby = segmentsNear(segments)
   for (const signal of signals) {
-    const arms = signal.kind === 'crossing' ? [] : armsAt(segments, signal.x, signal.y)
+    const arms = signal.kind === 'crossing' ? [] : armsAt(nearby(signal.x, signal.y), signal.x, signal.y)
     if (arms.length >= 3) {
       // Mapped on the junction itself: a light for each street that comes in, at the right-hand kerb
       // of its traffic, back from the corner as far as the widest street there is wide, facing the cars.
@@ -223,7 +260,7 @@ export function placeFurniture(
       }
       continue
     }
-    const near = nearest(segments, signal.x, signal.y)
+    const near = nearest(nearby(signal.x, signal.y), signal.x, signal.y)
     if (!near || near.distance > 25) continue
     const { segment } = near
     const along = Math.atan2(segment.by - segment.ay, segment.bx - segment.ax)
@@ -246,7 +283,7 @@ export function placeFurniture(
   // A pole is never on a road: one that lands on another street (a junction mapped as several
   // points, a street's lights set beside a crossing one) moves back towards the traffic it faces
   // until it is clear, or is left out. Two of the same within 3 m are one.
-  const onRoad = (x: number, y: number) => segments.some((segment) => (nearest([segment], x, y)?.distance ?? Infinity) < segment.half + 0.3)
+  const onRoad = (x: number, y: number) => nearby(x, y).some((segment) => (nearest([segment], x, y)?.distance ?? Infinity) < segment.half + 0.3)
   const lights: Placement[] = []
   for (const light of out.splice(0)) {
     if (light.boxes === ROAD_LIGHT) {
@@ -267,7 +304,7 @@ export function placeFurniture(
     const name = stop.name ?? ''
     if (kept.some((other) => Math.hypot(other.x - stop.x, other.y - stop.y) < (name && other.name === name ? 25 : 6))) continue
     kept.push({ x: stop.x, y: stop.y, name })
-    const near = nearest(segments, stop.x, stop.y)
+    const near = nearest(nearby(stop.x, stop.y), stop.x, stop.y)
     if (!near || near.distance > 40) continue
     const { segment } = near
     const along = Math.atan2(segment.by - segment.ay, segment.bx - segment.ax)
@@ -302,10 +339,20 @@ export function furnitureMesh(placements: readonly Placement[]): { anchors: Floa
   for (const [{ x, y, z, facing }, [x0, x1, y0, y1, z0, z1, color, kind]] of all) {
     const cos = Math.cos(facing)
     const sin = Math.sin(facing)
+    // Written number by number: an array made for each of the tens of thousands of corners took 10 ms.
     const corner = (cx: number, cy: number, cz: number) => {
-      anchors.set([x, y, z], v * 3)
-      offsets.set([cx * cos - cy * sin, cx * sin + cy * cos, cz], v * 3)
-      colors.set(color, v * 4)
+      const i = v * 3
+      const k = v * 4
+      anchors[i] = x
+      anchors[i + 1] = y
+      anchors[i + 2] = z
+      offsets[i] = cx * cos - cy * sin
+      offsets[i + 1] = cx * sin + cy * cos
+      offsets[i + 2] = cz
+      colors[k] = color[0]
+      colors[k + 1] = color[1]
+      colors[k + 2] = color[2]
+      colors[k + 3] = color[3]
       kinds[v] = kind
       v++
     }
@@ -425,7 +472,7 @@ class FurnitureLayer implements CustomLayerInterface {
     const inView = ([lon, lat]: number[]) => lon >= bounds.getWest() - 0.002 && lon <= bounds.getEast() + 0.002 && lat >= bounds.getSouth() - 0.001 && lat <= bounds.getNorth() + 0.001
     const seen = new Set<string>()
     const points = (layer: string) =>
-      map.querySourceFeatures(OWN_SOURCE, { sourceLayer: layer }).filter((f) => {
+      ownFeatures(map, layer).filter((f) => {
         if (f.geometry.type !== 'Point') return false
         const c = f.geometry.coordinates
         const key = `${layer}|${c[0].toFixed(6)}|${c[1].toFixed(6)}`
@@ -434,7 +481,7 @@ class FurnitureLayer implements CustomLayerInterface {
         return true
       })
     const segments: Segment[] = []
-    for (const road of map.querySourceFeatures(OWN_SOURCE, { sourceLayer: 'road' })) {
+    for (const road of ownFeatures(map, 'road')) {
       if (!ROAD_CLASSES.has(String(road.properties.class)) || road.properties.tunnel) continue
       const half = halfWidth(road.properties)
       for (const line of lines(road)) {

@@ -108,6 +108,8 @@ interface Look {
   /** How much darker walls are than roofs, and the street's shade at their foot (shaders.ts). */
   shade: number
   leaf: string
+  /** A fir's needles: darker and bluer than the leaves, as a pine wood reads beside a birch grove. */
+  needle: string
   bark: string
   /** What far buildings fade into: the colour of the land, so they sink into the ground, not into a wall of haze. */
   fog: string
@@ -125,6 +127,7 @@ const LOOKS: Record<MapTheme | 'photo', Look> = {
     diffuse: 0.46,
     shade: 0.4,
     leaf: '#1b332d',
+    needle: '#132826',
     bark: '#2a2520',
     fog: '#0e151c',
   },
@@ -142,6 +145,7 @@ const LOOKS: Record<MapTheme | 'photo', Look> = {
     diffuse: 0.18,
     shade: 0.18,
     leaf: '#bfe6a6',
+    needle: '#93c79a',
     bark: '#d9b8a5',
     fog: '#f6f5f2',
   },
@@ -157,6 +161,7 @@ const LOOKS: Record<MapTheme | 'photo', Look> = {
     diffuse: 0.5,
     shade: 0.4,
     leaf: '#2c4632',
+    needle: '#1f3a30',
     bark: '#3d352c',
     fog: '#39434a',
   },
@@ -166,6 +171,12 @@ const LOOKS: Record<MapTheme | 'photo', Look> = {
 export function treeLook(theme: MapTheme): Pick<Look, 'leaf' | 'bark' | 'ambient' | 'diffuse' | 'shade'> {
   const { leaf, bark, ambient, diffuse, shade } = LOOKS[theme]
   return { leaf, bark, ambient, diffuse, shade }
+}
+
+/** How the firs look in a theme: as the trees, with the needles' colour for the leaves'. */
+export function firLook(theme: MapTheme): Pick<Look, 'leaf' | 'bark' | 'ambient' | 'diffuse' | 'shade'> {
+  const { needle, bark, ambient, diffuse, shade } = LOOKS[theme]
+  return { leaf: needle, bark, ambient, diffuse, shade }
 }
 
 /** Towards the sun: from the south-south-west, 35° up, fixed to the ground so the light does not swing as the map turns. */
@@ -188,7 +199,7 @@ function rgb(hex: string): [number, number, number] {
  * corner shared by six triangles is worked out once.
  */
 export const TREE_STRIDE = 7
-export const { UNIT_TREE, TREE_INDICES } = (() => {
+function treeMesh(RINGS: number, AROUND: number): { corners: Float32Array; indices: Uint16Array } {
   const corners: number[] = []
   const indices: number[] = []
   // A band of rings round the axis, `around` corners each, joined ring to ring; the seam shares its corners.
@@ -210,11 +221,72 @@ export const { UNIT_TREE, TREE_INDICES } = (() => {
     const n = Math.hypot(1, 0.045)
     return [Math.cos(angle) * radius, Math.sin(angle) * radius, z, 0, Math.cos(angle) / n, Math.sin(angle) / n, 0.045 / n]
   })
-  const RINGS = 22
-  const AROUND = 36
   band(RINGS + 1, AROUND, (i, k) => [(i / AROUND) * 2 * Math.PI, k / RINGS, 1, 1, 0, 0, 0])
-  return { UNIT_TREE: new Float32Array(corners), TREE_INDICES: new Uint16Array(indices) }
-})()
+  return { corners: new Float32Array(corners), indices: new Uint16Array(indices) }
+}
+export const { corners: UNIT_TREE, indices: TREE_INDICES } = treeMesh(22, 36)
+/**
+ * The same tree with a coarser crown, about a seventh of the triangles, for a wood's thousands of
+ * trees (map/osmTrees.ts): seen from further off and among others, its outline reads the same.
+ */
+export const { corners: UNIT_TREE_LOW, indices: TREE_LOW_INDICES } = treeMesh(8, 14)
+
+/**
+ * A one-metre fir, a pine or a spruce as a city map draws one: a short trunk under a crown of four
+ * stacked tiers, each a cone with a wide skirt narrowing up into the next, the top one a spike. Laid
+ * out as UNIT_TREE, seven numbers a corner, so the same vertex arrays take it: the trunk as there,
+ * the crown as x, y, z of the corner and 1 plus how far out on its tier's skirt it is (0 to 1: the
+ * shader droops and ruffles the skirts' edges by it, FIR_VERTEX), then its normal. Its crown keeps
+ * within 0.24 of the axis, so a tree of the shader's widest stays inside 0.3.
+ */
+function firMesh(AROUND: number): { corners: Float32Array; indices: Uint16Array } {
+  const corners: number[] = []
+  const indices: number[] = []
+  const band = (rings: number, around: number, corner: (i: number, k: number) => number[]) => {
+    const first = corners.length / TREE_STRIDE
+    for (let k = 0; k < rings; k++) for (let i = 0; i < around; i++) corners.push(...corner(i, k))
+    for (let k = 0; k + 1 < rings; k++) {
+      for (let i = 0; i < around; i++) {
+        const [a, b] = [first + k * around + i, first + k * around + ((i + 1) % around)]
+        const [c, d] = [a + around, b + around]
+        indices.push(a, b, d, a, d, c)
+      }
+    }
+  }
+  const TRUNK: [number, number][] = [[0.03, 0], [0.022, 0.16], [0.014, 0.32]]
+  band(TRUNK.length, 8, (i, k) => {
+    const angle = (i / 8) * 2 * Math.PI
+    const [radius, z] = TRUNK[k]
+    const n = Math.hypot(1, 0.05)
+    return [Math.cos(angle) * radius, Math.sin(angle) * radius, z, 0, Math.cos(angle) / n, Math.sin(angle) / n, 0.05 / n]
+  })
+  // Each tier: its skirt's foot (z), its top, and the skirt's reach from the axis.
+  const TIERS: [number, number, number][] = [
+    [0.13, 0.5, 0.24],
+    [0.36, 0.68, 0.19],
+    [0.55, 0.84, 0.135],
+    [0.72, 1, 0.085],
+  ]
+  for (const [foot, top, reach] of TIERS) {
+    // From the middle of its underside out to the skirt's edge, then up the cone to its top: how far
+    // out (of the reach) and how far up (from the foot to the top) each ring is.
+    const RINGS: [number, number][] = [[0, 0.06], [1, 0], [0.62, 0.3], [0.3, 0.62], [0, 1]]
+    band(RINGS.length, AROUND, (i, k) => {
+      const angle = (i / AROUND) * 2 * Math.PI
+      const [out, up] = RINGS[k]
+      const r = reach * out
+      const z = foot + (top - foot) * up
+      // Under the skirt the normal points down; up the cone, out and up by the cone's slope.
+      const slope = reach / (top - foot)
+      const [nr, nz] = k === 0 ? [0, -1] : [1 / Math.hypot(1, slope), slope / Math.hypot(1, slope)]
+      return [Math.cos(angle) * r, Math.sin(angle) * r, z, 1 + (k === 1 ? 1 : k === 2 ? 0.4 : 0), Math.cos(angle) * nr, Math.sin(angle) * nr, nz]
+    })
+  }
+  return { corners: new Float32Array(corners), indices: new Uint16Array(indices) }
+}
+export const { corners: UNIT_FIR, indices: FIR_INDICES } = firMesh(14)
+/** A coarser fir, for the woods' thousands. */
+export const { corners: UNIT_FIR_LOW, indices: FIR_LOW_INDICES } = firMesh(8)
 
 type Kind = ChunkMesh['kind']
 
@@ -242,6 +314,8 @@ interface Chunk {
   // Kept for leaving blocks out under the city model, and for lifting everything onto the relief.
   indices?: Uint32Array
   polygons?: Float32Array
+  /** Blocks only: their corners, for those reaching in under a bridge's deck (bridgeDecks). */
+  positions?: Float32Array
   coverageDone: number
   hidesAny: boolean
   /** Its own number, to tell pieces apart briefly (MeshCover.piecesIn). */
@@ -249,6 +323,8 @@ interface Chunk {
   /** The mesh cover's version when it last looked, and the mesh pieces over its ground then. */
   meshSeen: number
   meshNear?: string
+  /** The bridges' decks' version when it last looked (bridgeDecks). */
+  bridgesSeen: number
   /** Blocks only: which of its polygons are left out now, one flag each. */
   hidden?: Uint8Array
   buildings?: Float32Array
@@ -485,6 +561,20 @@ function photographed(piece: Chunk, x: number, y: number): boolean {
   return piece.cover[square(north, b[1], b[4]) * MESH_COVER + square(east, b[0], b[3])] === 1
 }
 
+/**
+ * The bridges' decks as drawn this moment (map/bridges.ts), in Mercator: a block whose middle lies
+ * under one is left out, as it would stand up through the deck (Overture maps sheds and kiosks
+ * under Akmens tilts, 5 m tall by default), and so is a low one reaching more than a metre in
+ * under one. One beside a bridge keeps its middle off the deck, and a tall one keeps its place.
+ * `key` tells one set of decks from another, so a rebuild that finds the same ones looks at no block.
+ */
+const bridgeDecks: { bounds: [number, number, number, number] | null; covers: (x: number, y: number) => boolean; key: string; version: number } = { bounds: null, covers: () => false, key: '', version: 0 }
+
+/** A block no taller than this, metres, goes when any part of it lies under a bridge's deck (bridgeDecks). */
+const LOW_BLOCK = 8
+/** How far in under a deck a low block must reach to go, metres: less is the outlines' slack. */
+const UNDER_DECK = 1
+
 /** Whether a piece's box reaches into a Mercator box. */
 function reaches(chunk: Chunk, bounds: [number, number, number, number] | null): boolean {
   const [mx, my] = chunk.origin
@@ -650,6 +740,17 @@ class CityLayer implements CustomLayerInterface {
   setOpacity(opacity: number): void {
     this.opacity = opacity
     this.map?.triggerRepaint()
+  }
+
+  repaint(): void {
+    this.map?.triggerRepaint()
+  }
+
+  /** Whether the photographed mesh is drawn over a point: the same cover the city's own trees give way to. */
+  meshCovers(lon: number, lat: number): boolean {
+    if (!this.meshCover.bounds) return false
+    const m = MercatorCoordinate.fromLngLat({ lng: lon, lat }, 0)
+    return this.meshCover.covers(m.x, m.y)
   }
 
   /**
@@ -928,6 +1029,7 @@ class CityLayer implements CustomLayerInterface {
         hidesAny: false,
         serial: this.serials++,
         meshSeen: -1,
+        bridgesSeen: -1,
         vertices: 0,
         texture: null,
       }
@@ -1121,6 +1223,7 @@ class CityLayer implements CustomLayerInterface {
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.DYNAMIC_DRAW)
         chunk.indices = mesh.indices
         chunk.polygons = mesh.polygons
+        chunk.positions = mesh.positions
         chunk.count = mesh.indices.length
       } else {
         attribute(modelColours(mesh), attributes.a_color, 4, gl.UNSIGNED_BYTE, true, 0)
@@ -1221,21 +1324,40 @@ class CityLayer implements CustomLayerInterface {
     const coverage = this.coverage
     const meshCover = this.meshCover
     const meshMoved = this.meshMoved(chunk)
-    if (chunk.coverageDone === coverage.version && !meshMoved) return
+    const bridgesMoved = chunk.bridgesSeen !== bridgeDecks.version
+    if (chunk.coverageDone === coverage.version && !meshMoved && !bridgesMoved) return
     chunk.coverageDone = coverage.version
+    chunk.bridgesSeen = bridgeDecks.version
     const [mx, my] = chunk.origin
     const s = chunk.scale
     // A tile wholly outside what the model and the mesh cover keeps every block, and need not be looked through.
     const byModel = reaches(chunk, coverage.bounds)
     const byMesh = reaches(chunk, meshCover.bounds)
-    if (!byModel && !byMesh && !chunk.hidesAny) return
+    const byBridge = reaches(chunk, bridgeDecks.bounds)
+    if (!byModel && !byMesh && !byBridge && !chunk.hidesAny) return
     const polygons = chunk.polygons!
+    const positions = chunk.positions
+    // A low block with a corner, a metre in towards its middle, under a deck: it reaches in under the bridge.
+    // Only one whose middle lies within 100 m of the decks' box is looked at.
+    const lowUnder = (p: number, x: number, y: number) => {
+      const b = bridgeDecks.bounds!
+      const pad = 100 * s
+      if (!positions || x < b[0] - pad || x > b[2] + pad || y < b[1] - pad || y > b[3] + pad) return false
+      const [cx, cy, first, count] = [polygons[6 * p + 2], polygons[6 * p + 3], polygons[6 * p + 4], polygons[6 * p + 5]]
+      for (let v = first; v < first + count; v++) if (positions[3 * v + 2] > LOW_BLOCK) return false
+      for (let v = first; v < first + count; v++) {
+        const [dx, dy] = [positions[3 * v] - cx, positions[3 * v + 1] - cy]
+        const k = 1 - UNDER_DECK / (Math.hypot(dx, dy) || 1)
+        if (k > 0 && bridgeDecks.covers(mx + (cx + dx * k) * s, my - (cy + dy * k) * s)) return true
+      }
+      return false
+    }
     const hidden = new Uint8Array(polygons.length / 6)
     let hidesAny = false
     for (let p = 0; p < hidden.length; p++) {
       const x = mx + polygons[6 * p + 2] * s
       const y = my - polygons[6 * p + 3] * s
-      if ((byMesh && meshCover.covers(x, y)) || (byModel && coverage.covers(x, y))) {
+      if ((byMesh && meshCover.covers(x, y)) || (byModel && coverage.covers(x, y)) || (byBridge && (bridgeDecks.covers(x, y) || lowUnder(p, x, y)))) {
         hidden[p] = 1
         hidesAny = true
       }
@@ -1574,6 +1696,33 @@ export function setCityOpacity(opacity: number): void {
 /** Sat 3D: the air photo on the roofs. */
 export function setCityPhoto(on: boolean): void {
   layer?.setPhoto(on)
+}
+
+/**
+ * Whether Rīga's photographed mesh is drawn over a point: it shows the real bridges and trees there
+ * already, so the ones drawn beside the city (map/bridges.ts, map/osmTrees.ts) give way to it.
+ */
+export function meshCovers(lon: number, lat: number): boolean {
+  return layer?.meshCovers(lon, lat) ?? false
+}
+
+/**
+ * The bridges' decks now drawn, their Mercator box and whether a Mercator point lies under one; null
+ * for none. The blocks are looked through again only when `key` tells of other decks than before.
+ */
+export function setBridgeDecks(bounds: [number, number, number, number] | null, covers: (x: number, y: number) => boolean = () => false, key = ''): void {
+  bridgeDecks.covers = covers
+  const same = bridgeDecks.key === key && !bridgeDecks.bounds === !bounds
+  bridgeDecks.bounds = bounds
+  bridgeDecks.key = key
+  if (same) return
+  bridgeDecks.version++
+  layer?.repaint()
+}
+
+/** The bridges' decks now drawn, as setBridgeDecks has them, and their version, which changes with them (map/railways.ts keeps its track off them). */
+export function bridgeDecksNow(): Readonly<{ bounds: readonly [number, number, number, number] | null; covers: (x: number, y: number) => boolean; version: number }> {
+  return bridgeDecks
 }
 
 /** The building of Rīga's city model at a point of the map's canvas, in CSS pixels; null where none is drawn. */

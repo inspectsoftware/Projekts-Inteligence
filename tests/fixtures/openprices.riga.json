@@ -1,0 +1,119 @@
+{
+ "items": [
+  {
+   "id": 317122,
+   "type": "PRODUCT",
+   "product_code": "5000112678918",
+   "product_name": null,
+   "category_tag": null,
+   "price": 0.69,
+   "price_is_discounted": true,
+   "price_without_discount": 0.99,
+   "price_per": null,
+   "currency": "EUR",
+   "date": "2026-08-24",
+   "product": {
+    "code": "5000112678918",
+    "product_name": "Fanta Zero Sugar",
+    "quantity": null
+   },
+   "location": {
+    "osm_id": 7356598853,
+    "osm_type": "NODE",
+    "osm_name": "Rimi Hyper",
+    "osm_tag_key": "shop",
+    "osm_tag_value": "supermarket",
+    "osm_address_country_code": "LV",
+    "osm_lat": 56.9471162,
+    "osm_lon": 24.122441
+   }
+  },
+  {
+   "id": 307789,
+   "type": "PRODUCT",
+   "product_code": "4772013373377",
+   "product_name": null,
+   "category_tag": null,
+   "price": 0.59,
+   "price_is_discounted": true,
+   "price_without_discount": 0.99,
+   "price_per": null,
+   "currency": "EUR",
+   "date": "2026-08-12",
+   "product": {
+    "code": "4772013373377",
+    "product_name": "Pump Nedles",
+    "quantity": "3"
+   },
+   "location": {
+    "osm_id": 2260016060,
+    "osm_type": "NODE",
+    "osm_name": "K-Senukai Lucavsala",
+    "osm_tag_key": "shop",
+    "osm_tag_value": "doityourself",
+    "osm_address_country_code": "LV",
+    "osm_lat": 56.9259258,
+    "osm_lon": 24.1123089
+   }
+  },
+  {
+   "id": 306034,
+   "type": "PRODUCT",
+   "product_code": "4820227092826",
+   "product_name": "Uzkodas BC S.sēklas lobītas, ceptas ar tomātu",
+   "category_tag": null,
+   "price": 1.29,
+   "price_is_discounted": true,
+   "price_without_discount": 1.49,
+   "price_per": null,
+   "currency": "EUR",
+   "date": "2026-08-05",
+   "product": {
+    "code": "4820227092826",
+    "product_name": null,
+    "quantity": null
+   },
+   "location": {
+    "osm_id": 2890941507,
+    "osm_type": "NODE",
+    "osm_name": "Latvijas balzams",
+    "osm_tag_key": "shop",
+    "osm_tag_value": "alcohol",
+    "osm_address_country_code": "LV",
+    "osm_lat": 56.9735511,
+    "osm_lon": 23.8047815
+   }
+  },
+  {
+   "id": 306038,
+   "type": "PRODUCT",
+   "product_code": "8000523002330",
+   "product_name": "Artišoki Citres grillēti 230g/200g",
+   "category_tag": null,
+   "price": 3.49,
+   "price_is_discounted": true,
+   "price_without_discount": 6.99,
+   "price_per": null,
+   "currency": "EUR",
+   "date": "2026-08-03",
+   "product": {
+    "code": "8000523002330",
+    "product_name": "Carciofi grigliati",
+    "quantity": "230 g"
+   },
+   "location": {
+    "osm_id": 1835373373,
+    "osm_type": "NODE",
+    "osm_name": "Rimi",
+    "osm_tag_key": "shop",
+    "osm_tag_value": "supermarket",
+    "osm_address_country_code": "LV",
+    "osm_lat": 56.9477957,
+    "osm_lon": 24.1128927
+   }
+  }
+ ],
+ "total": 24,
+ "page": 1,
+ "size": 4
+}

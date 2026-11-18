@@ -43,3 +43,6 @@ export const CHAT_MAX_TEXT = 280
 /** The header a browser names itself with: 32 hex digits it made up and keeps. */
 export const VISITOR_HEADER = 'X-Visitor'
 export const isVisitorId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value)
+
+/** Marks that reorder text on screen, so a message cannot read as something it does not say. */
+export const DIRECTION_MARKS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g

@@ -5,7 +5,9 @@ import { KIND_COLORS, type PinKind } from '../layers/pins'
 import { onLane } from '../layers/transit'
 import { serverNow } from '../runtime/clock'
 import { getEntities } from '../runtime/entityStore'
-import { isLayerOn, useLayers } from '../state/layers'
+import { isLayerOn, regionsOf, transitPick, useLayers } from '../state/layers'
+import type { Train } from '../../shared/adapters/trains'
+import { picked, trainShown } from '../../shared/transitPick'
 import { headingAt, positionAt } from './motion'
 import type { MapTheme } from './style'
 import { vehiclesIn3d } from './threeD'
@@ -22,33 +24,250 @@ export const VEHICLES_3D_LAYER = 'vehicles-3d'
 type Rgba = readonly [number, number, number, number]
 const shade = ([r, g, b]: Color, k: number, a = 255): Rgba => [Math.min(255, r * k), Math.min(255, g * k), Math.min(255, b * k), a]
 const GLASS: Rgba = [38, 50, 62, 255]
+const DOOR: Rgba = [26, 32, 40, 255]
 const TYRE: Rgba = [28, 30, 33, 255]
+const HUB: Rgba = [150, 154, 160, 255]
 const DARK: Rgba = [58, 62, 68, 255]
+const ROOF: Rgba = [226, 228, 230, 255]
+const KIT: Rgba = [196, 200, 205, 255]
+const LAMP: Rgba = [244, 240, 220, 255]
+const TAIL: Rgba = [196, 40, 36, 255]
+const SIGN: Rgba = [255, 168, 40, 255]
 
-/** A box, metres: x along the vehicle (front +), y to its left, z up. */
-type Box = readonly [x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color: Rgba]
+type P3 = readonly [number, number, number]
+/** A solid, metres: x along the vehicle (front +), y to its left, z up; its faces, each a flat polygon, and its colour. */
+interface Solid {
+  faces: P3[][]
+  color: Rgba
+}
 
-/** A rigid body this long and wide: its shell, a band of windows round it, windscreens, roof and wheels. */
-function body(x0: number, x1: number, width: number, height: number, color: Color, wheelsAt: number[], front = true, back = true): Box[] {
-  const w = width / 2
-  const out: Box[] = [
-    [x0, x1, -w, w, 0.32, height, shade(color, 1)],
-    // The windows a hair proud of the shell, so they show on its sides.
-    [x0 + 0.5, x1 - 0.5, -w - 0.02, w + 0.02, height * 0.43, height * 0.8, GLASS],
-    [x0 + 0.3, x1 - 0.3, -w + 0.15, w - 0.15, height, height + 0.12, shade(color, 1.12)],
+/**
+ * A block from x0 to x1, y0 to y1 and z0 to z1, without its bottom. Its top may run between other
+ * x (a raked windscreen, a sloping nose) and stand in from the sides (a rounded roof).
+ */
+function block(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color: Rgba, top: { x0?: number; x1?: number; inset?: number } = {}): Solid {
+  const [a, b, i] = [top.x0 ?? x0, top.x1 ?? x1, top.inset ?? 0]
+  const foot: P3[] = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]]
+  const head: P3[] = [[a, y0 + i, z1], [b, y0 + i, z1], [b, y1 - i, z1], [a, y1 - i, z1]]
+  return { color, faces: [head, ...foot.map((p, k) => [p, foot[(k + 1) % 4], head[(k + 1) % 4], head[k]])] }
+}
+
+/** A bar this thick from a to b: a trolley pole, a pantograph's arm, a mirror's stalk. */
+function bar(a: P3, b: P3, thick: number, color: Rgba): Solid {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  // Across it level, and across both.
+  const u = Math.hypot(d[0], d[1]) > 1e-6 ? [d[1], -d[0], 0] : [1, 0, 0]
+  const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]]
+  const [lu, lv] = [thick / 2 / Math.hypot(...u), thick / 2 / Math.hypot(...v)]
+  const ring = (p: P3): P3[] =>
+    [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([su, sv]) => [p[0] + u[0] * su * lu + v[0] * sv * lv, p[1] + u[1] * su * lu + v[1] * sv * lv, p[2] + u[2] * su * lu + v[2] * sv * lv])
+  const [ra, rb] = [ring(a), ring(b)]
+  return { color, faces: [ra, rb, ...ra.map((p, k) => [p, ra[(k + 1) % 4], rb[(k + 1) % 4], rb[k]])] }
+}
+
+/** A wheel at x this big round, its tyre from y0 out to y1, and its hub on the outside. */
+function wheel(x: number, y0: number, y1: number, r: number): Solid[] {
+  const ring = (y: number, rr: number): P3[] => Array.from({ length: 8 }, (_, k) => [x + Math.cos(((k + 0.5) * Math.PI) / 4) * rr, y, r + Math.sin(((k + 0.5) * Math.PI) / 4) * rr])
+  const [inner, outer] = [ring(y0, r), ring(y1, r)]
+  return [
+    { color: TYRE, faces: [outer, ...inner.map((p, k) => [p, inner[(k + 1) % 8], outer[(k + 1) % 8], outer[k]])] },
+    { color: HUB, faces: [ring(y1 + Math.sign(y1 - y0) * 0.01, r * 0.5)] },
   ]
-  if (front) out.push([x1 - 0.02, x1 + 0.03, -w + 0.12, w - 0.12, height * 0.3, height * 0.85, GLASS])
-  if (back) out.push([x0 - 0.03, x0 + 0.02, -w + 0.3, w - 0.3, height * 0.5, height * 0.8, GLASS])
-  for (const x of wheelsAt) {
-    out.push([x - 0.5, x + 0.5, -w - 0.03, -w + 0.3, 0, 0.95, TYRE])
-    out.push([x - 0.5, x + 0.5, w - 0.3, w + 0.03, 0, 0.95, TYRE])
+}
+
+/** The other way round, front to back: the tail section of a tram or a train, its cab at the back. */
+const mirror = (solids: Solid[]): Solid[] => solids.map(({ faces, color }) => ({ color, faces: faces.map((face) => face.map(([x, y, z]): P3 => [-x, y, z])) }))
+
+interface Shell {
+  x0: number
+  x1: number
+  /** Half its width. */
+  w: number
+  color: Rgba
+  /** Heights: the panels' foot, the windows' sill and head, the top of the roof. */
+  floor: number
+  belt: number
+  head: number
+  roof: number
+  wheels: number[]
+  r: number
+  /** How far apart the pillars between the windows stand. */
+  pane: number
+  /** An end left open for a windscreen rather than closed by a pillar. */
+  front?: boolean
+  back?: boolean
+}
+
+/**
+ * A body: its dark underframe, the panels below the windows cut round the wheel arches where the
+ * wheels reach up into them, the wheels, the band of windows split by pillars, and the roof.
+ */
+function shell({ x0, x1, w, color, floor, belt, head, roof, wheels, r, pane, front, back }: Shell): Solid[] {
+  const out: Solid[] = [block(x0 + 0.15, x1 - 0.15, -w + 0.28, w - 0.28, r * 0.5, belt - 0.05, DARK)]
+  const arches = 2 * r + 0.06 > floor ? [...wheels].sort((a, b) => a - b).map((x) => [x - r - 0.12, x + r + 0.12]) : []
+  let from = x0
+  for (const [a, b] of [...arches, [x1, x1]]) {
+    if (a > from) out.push(block(from, a, -w, w, floor, belt, color))
+    if (b > a && 2 * r + 0.08 < belt) out.push(block(a, b, -w, w, 2 * r + 0.08, belt, color))
+    from = b
   }
+  for (const x of wheels) out.push(...wheel(x, -w + 0.3, -w + 0.04, r), ...wheel(x, w - 0.3, w - 0.04, r))
+  out.push(block(x0 + 0.04, x1 - 0.04, -w + 0.03, w - 0.03, belt, head, GLASS))
+  for (let x = x0 + pane; x < x1 - pane / 2; x += pane) out.push(block(x - 0.07, x + 0.07, -w, w, belt, head, color))
+  for (const [a, b, open] of [[x1 - 0.16, x1, front], [x0, x0 + 0.16, back]] as const) {
+    if (open) out.push(block(a, b, -w, -w + 0.1, belt, head, color), block(a, b, w - 0.1, w, belt, head, color))
+    else out.push(block(a, b, -w, w, belt, head, color))
+  }
+  out.push(block(x0, x1, -w, w, head, head + 0.14, color), block(x0, x1, -w, w, head + 0.14, roof, ROOF, { x0: x0 + 0.15, x1: x1 - 0.15, inset: 0.14 }))
   return out
 }
 
+/** Doors at each x this wide, from z0 to z1, on the right (kerb) side or both: their glass leaves proud of the side, the seam between them. */
+function doors(xs: number[], width: number, w: number, z0: number, z1: number, both = false): Solid[] {
+  return xs.flatMap((x) =>
+    (both ? [-1, 1] : [-1]).flatMap((side) => [
+      block(x - width / 2, x + width / 2, side * (w - 0.05), side * (w + 0.03), z0, z1, DOOR),
+      block(x - 0.03, x + 0.03, side * w, side * (w + 0.05), z0, z1, DARK),
+    ]),
+  )
+}
+
+/** A pair of lamps, one either side y0 to y1 out from the middle, over x0 to x1 and z0 to z1. */
+const lamps = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color: Rgba, top: { x0?: number; x1?: number } = {}): Solid[] => [
+  block(x0, x1, y0, y1, z0, z1, color, top),
+  block(x0, x1, -y1, -y0, z0, z1, color, top),
+]
+
+/** A mirror on its stalk at either front corner, at x, out from the side w, its glass from z up. */
+const mirrors = (x: number, w: number, z: number): Solid[] =>
+  [-1, 1].flatMap((side) => [
+    bar([x - 0.1, side * (w - 0.05), z + 0.4], [x + 0.2, side * (w + 0.25), z + 0.5], 0.05, DARK),
+    block(x + 0.14, x + 0.24, side * (w + 0.12), side * (w + 0.34), z, z + 0.55, DARK),
+  ])
+
+/** A city bus, 12 m: a flat front with a deep windscreen, a band of windows, three doors on the kerb side, wheels in their arches. */
+function cityBus(color: Rgba): Solid[] {
+  const [x0, x1, w] = [-6, 6, 1.275]
+  return [
+    ...shell({ x0, x1, w, color, floor: 0.3, belt: 1.15, head: 2.6, roof: 3.0, wheels: [x0 + 3.4, x1 - 2.7], r: 0.5, pane: 1.45, front: true }),
+    // The windscreen down almost to the bumper, the destination sign above it, lamps and bumper.
+    block(x1 - 0.03, x1 + 0.02, -w + 0.08, w - 0.08, 0.9, 2.62, GLASS),
+    block(x1 - 0.02, x1 + 0.04, -w + 0.3, w - 0.3, 2.64, 2.86, SIGN),
+    ...lamps(x1 - 0.02, x1 + 0.04, 0.75, 1.15, 0.55, 0.72, LAMP),
+    block(x1 - 0.1, x1 + 0.07, -w, w, 0.26, 0.5, DARK),
+    ...mirrors(x1, w, 1.95),
+    // At the back a smaller window, the route number over it, the tail lamps.
+    block(x0 - 0.02, x0 + 0.03, -w + 0.25, w - 0.25, 1.65, 2.5, GLASS),
+    block(x0 - 0.03, x0 + 0.02, -0.45, 0.45, 2.64, 2.84, SIGN),
+    ...lamps(x0 - 0.03, x0 + 0.02, 0.85, 1.2, 0.7, 1.05, TAIL),
+    block(x0 - 0.07, x0 + 0.1, -w, w, 0.26, 0.5, DARK),
+    ...doors([x1 - 1.1, 0.6, x0 + 1.65], 1.25, w, 0.35, 2.55),
+  ]
+}
+
+/** A minibus, a van: the bonnet low in front, the windscreen raked back over it, a high roof, the sliding door on the right. */
+function minibus(color: Rgba): Solid[] {
+  const [x0, x1, w] = [-3.5, 3.5, 1.02]
+  return [
+    // The underframe, and the wheels a hair proud of the panels, as a van's are.
+    block(x0 + 0.3, x1 - 0.4, -w + 0.2, w - 0.2, 0.2, 0.5, DARK),
+    ...[-2.25, 2.35].flatMap((x) => [...wheel(x, -w + 0.22, -w - 0.01, 0.38), ...wheel(x, w - 0.22, w + 0.01, 0.38)]),
+    block(x0, x1, -w, w, 0.38, 1.12, color, { x1: x1 - 0.25 }),
+    block(x0, 2.3, -w, w, 1.12, 2.3, color, { x1: 1.6 }),
+    block(x0, 1.62, -w, w, 2.3, 2.6, color, { x1: 1.3, inset: 0.1 }),
+    block(1.8, 2.34, -w + 0.06, w - 0.06, 1.12, 2.2, GLASS, { x0: 1.16, x1: 1.7 }),
+    // The side windows, back to front up to the windscreen pillar, split by pillars; the sliding door's seams.
+    block(-3.2, 2.05, -w - 0.02, w + 0.02, 1.35, 2.08, GLASS, { x1: 1.62 }),
+    ...[-1.85, -0.45, 0.95].map((x) => block(x - 0.06, x + 0.06, -w - 0.03, w + 0.03, 1.35, 2.08, color)),
+    ...[-0.45, 0.95].map((x) => block(x - 0.02, x + 0.02, -w - 0.035, -w + 0.1, 0.45, 1.35, DARK)),
+    // The grille and lamps on the sloping front, bumpers, mirrors; at the back its window and tall tail lamps.
+    block(3.3, 3.46, -0.55, 0.55, 0.62, 1.0, DARK, { x0: 3.17, x1: 3.33 }),
+    ...lamps(3.28, 3.4, 0.6, 0.92, 0.85, 1.0, LAMP, { x0: 3.23, x1: 3.35 }),
+    block(3.35, 3.58, -w, w, 0.3, 0.55, DARK),
+    block(x0 - 0.08, x0 + 0.1, -w, w, 0.3, 0.55, DARK),
+    ...mirrors(2.0, w, 1.45),
+    block(x0 - 0.02, x0 + 0.02, -w + 0.15, w - 0.15, 1.4, 2.1, GLASS),
+    ...lamps(x0 - 0.03, x0 + 0.01, w - 0.18, w - 0.04, 0.9, 1.9, TAIL),
+  ]
+}
+
+/** A pantograph on the roof at z: its frame, two arms folded at the knee, and the bar on top along the wire. */
+const pantograph = (z: number): Solid[] => [
+  block(-0.9, 0.9, -0.7, 0.7, z, z + 0.12, DARK),
+  ...[-0.3, 0.3].flatMap((y) => [bar([-0.7, y, z + 0.12], [0.45, y * 0.5, z + 0.8], 0.06, DARK), bar([0.45, y * 0.5, z + 0.8], [-0.25, 0, z + 1.4], 0.06, DARK)]),
+  block(-0.4, -0.1, -0.85, 0.85, z + 1.38, z + 1.46, DARK),
+]
+
+/** A tram's front section: low floor, big windows, two doors, the cab's nose sloping back under a raked windscreen. */
+function tramHead(color: Rgba): Solid[] {
+  const w = 1.25
+  return [
+    ...shell({ x0: -4.8, x1: 3.9, w, color, floor: 0.25, belt: 1.0, head: 2.6, roof: 3.3, wheels: [-2.9, 1.9], r: 0.33, pane: 1.25, front: true }),
+    block(3.9, 4.8, -w, w, 0.25, 1.0, color, { x1: 4.65, inset: 0.12 }),
+    block(3.86, 4.66, -w + 0.04, w - 0.04, 1.0, 2.6, GLASS, { x1: 4.1, inset: 0.18 }),
+    block(3.88, 4.16, -w + 0.16, w - 0.16, 2.6, 3.1, color, { x1: 3.95, inset: 0.1 }),
+    block(4.1, 4.2, -0.75, 0.75, 2.64, 2.86, SIGN, { x0: 4.03, x1: 4.12 }),
+    ...lamps(4.6, 4.77, 0.7, 1.0, 0.6, 0.75, LAMP, { x1: 4.75 }),
+    block(4.7, 4.86, -w + 0.1, w - 0.1, 0.22, 0.4, DARK),
+    ...doors([-0.6, 3.1], 1.2, w, 0.3, 2.5),
+    block(-3.5, 1.5, -0.8, 0.8, 3.3, 3.55, KIT, { x0: -3.4, x1: 1.4, inset: 0.06 }),
+  ]
+}
+
+/** A tram's middle section: two doors, the joints to the sections either side, and the pantograph. */
+function tramMid(color: Rgba): Solid[] {
+  const w = 1.25
+  return [
+    ...shell({ x0: -4.8, x1: 4.8, w, color, floor: 0.25, belt: 1.0, head: 2.6, roof: 3.3, wheels: [-3, 3], r: 0.33, pane: 1.25 }),
+    ...doors([-1.6, 1.6], 1.2, w, 0.3, 2.5),
+    block(4.8, 5.3, -1.05, 1.05, 0.4, 3.0, DARK),
+    block(-5.3, -4.8, -1.05, 1.05, 0.4, 3.0, DARK),
+    ...pantograph(3.3),
+  ]
+}
+
+const TRAIN = { w: 1.5, floor: 1.05, belt: 1.55, head: 2.75, roof: 4.1, r: 0.46, pane: 1.5 }
+/** A train car's four axles, two to each bogie at ± 9.8 m. */
+const AXLES = [-11.05, -8.55, 8.55, 11.05]
+/** The frames of its bogies along the wheels either side. */
+const bogies = (w: number): Solid[] => [-9.8, 9.8].flatMap((x) => [-1, 1].map((side) => block(x - 1.6, x + 1.6, side * (w - 0.03), side * (w + 0.01), 0.36, 0.58, DARK)))
+
+/** A train's leading car, 24.6 m: a cab nose raked back to the roof, doors on both sides, the gangway behind. */
+function trainHead(color: Rgba): Solid[] {
+  const { w } = TRAIN
+  return [
+    ...shell({ ...TRAIN, x0: -12.3, x1: 10.2, color, wheels: AXLES, front: true }),
+    ...bogies(w),
+    block(10.2, 12.3, -w, w, 1.05, 1.55, color, { x1: 12.05, inset: 0.1 }),
+    block(10.2, 12.35, -w + 0.15, w - 0.15, 0.4, 1.05, shade(color, 0.75)),
+    block(10.16, 12.05, -w + 0.06, w - 0.06, 1.55, 2.85, GLASS, { x1: 11.0, inset: 0.35 }),
+    block(10.16, 11.0, -w + 0.04, w - 0.04, 2.85, 4.0, color, { x1: 10.3, inset: 0.3 }),
+    ...lamps(12.0, 12.3, 0.9, 1.25, 1.15, 1.3, LAMP, { x1: 12.24 }),
+    block(12.3, 12.6, -0.25, 0.25, 0.7, 0.95, DARK),
+    ...doors([-7.2, 6.4], 1.3, w, 1.1, 2.65, true),
+    block(-12.65, -12.3, -1.0, 1.0, 1.0, 3.6, DARK),
+    block(-8, 6, -0.9, 0.9, 4.1, 4.3, KIT, { inset: 0.06 }),
+  ]
+}
+
+/** A train's middle car: doors on both sides, gangways at both ends, and on the roof its pantograph or a diesel's engine cover, or neither when the feed does not say which it is. */
+function trainCar(color: Rgba, traction: 'diesel' | 'electric' | null): Solid[] {
+  const { w } = TRAIN
+  return [
+    ...shell({ ...TRAIN, x0: -12.3, x1: 12.3, color, wheels: AXLES }),
+    ...bogies(w),
+    ...doors([-7.2, 7.2], 1.3, w, 1.1, 2.65, true),
+    block(12.3, 12.65, -1.0, 1.0, 1.0, 3.6, DARK),
+    block(-12.65, -12.3, -1.0, 1.0, 1.0, 3.6, DARK),
+    ...(traction === 'electric' ? pantograph(TRAIN.roof) : []),
+    // A diesel's engine cover and exhaust instead.
+    ...(traction === 'diesel' ? [block(-3, 3, -0.8, 0.8, 4.1, 4.4, KIT, { inset: 0.06 }), block(3.4, 3.9, -0.15, 0.15, 4.1, 4.6, DARK)] : []),
+  ]
+}
+
 /** What is drawn: a rigid vehicle whole, an articulated one section by section. */
-type Model = 'bus' | 'trolleybus' | 'minibus' | 'tram-end' | 'tram-mid' | 'train-car'
-const MODELS: Model[] = ['bus', 'trolleybus', 'minibus', 'tram-end', 'tram-mid', 'train-car']
+type Model = 'bus' | 'trolleybus' | 'minibus' | 'tram-head' | 'tram-mid' | 'tram-tail' | 'train-head' | 'train-car' | 'train-car-electric' | 'train-car-diesel' | 'train-tail'
+const MODELS: Model[] = ['bus', 'trolleybus', 'minibus', 'tram-head', 'tram-mid', 'tram-tail', 'train-head', 'train-car', 'train-car-electric', 'train-car-diesel', 'train-tail']
 
 /**
  * Each kind's parts and where along the vehicle each one's middle is, metres ahead of its own
@@ -60,81 +279,73 @@ export const PARTS: Record<PinKind, { model: Model; at: number }[]> = {
   trolleybus: [{ model: 'trolleybus', at: 0 }],
   minibus: [{ model: 'minibus', at: 0 }],
   tram: [
-    { model: 'tram-end', at: 10.1 },
+    { model: 'tram-head', at: 10.1 },
     { model: 'tram-mid', at: 0 },
-    { model: 'tram-end', at: -10.1 },
+    { model: 'tram-tail', at: -10.1 },
   ],
   train: [
-    { model: 'train-car', at: 25.3 },
+    { model: 'train-head', at: 25.3 },
     { model: 'train-car', at: 0 },
-    { model: 'train-car', at: -25.3 },
+    { model: 'train-tail', at: -25.3 },
   ],
 }
+/** A train the feed says is electric or diesel: the same, with its pantograph or engine cover on the middle car. */
+const withCar = (car: Model) => PARTS.train.map((part) => (part.model === 'train-car' ? { ...part, model: car } : part))
+export const ELECTRIC_TRAIN = withCar('train-car-electric')
+export const DIESEL_TRAIN = withCar('train-car-diesel')
 
-/** Each model, centred on its own middle. */
-function model(kind: Model): Box[] {
-  switch (kind) {
-    case 'tram-end':
-      return body(-4.8, 4.8, 2.5, 3.35, KIND_COLORS.tram, [-3, 3])
-    case 'tram-mid':
-      return [
-        ...body(-4.8, 4.8, 2.5, 3.35, KIND_COLORS.tram, [-3, 3], false, false),
-        // The joints to the sections either side, and the pantograph.
-        [4.8, 5.1, -1.05, 1.05, 0.6, 3.0, DARK],
-        [-5.1, -4.8, -1.05, 1.05, 0.6, 3.0, DARK],
-        [-1, 1, -0.7, 0.7, 3.47, 3.6, DARK],
-        [-0.15, 0.15, -0.6, 0.6, 3.6, 4.2, DARK],
-        [-0.8, 0.8, -0.65, 0.65, 4.2, 4.28, DARK],
-      ]
-    case 'train-car':
-      return [...body(-12.3, 12.3, 3.0, 4.1, KIND_COLORS.train, [-9.8, -7.8, 7.8, 9.8]), [12.3, 12.65, -1.2, 1.2, 0.8, 3.6, DARK], [-12.65, -12.3, -1.2, 1.2, 0.8, 3.6, DARK]]
-    default:
-      return rigid(kind)
-  }
-}
-
-function rigid(kind: 'bus' | 'trolleybus' | 'minibus'): Box[] {
-  const c = KIND_COLORS[kind]
+/** Each model, centred on its own middle, in its kind's colour. Exported for tests. */
+export function model(kind: Model): Solid[] {
+  const paint = (pin: PinKind) => shade(KIND_COLORS[pin], 1)
   switch (kind) {
     case 'bus':
-      return body(-6, 6, 2.55, 3.0, c, [-3.9, 3.9])
-    case 'minibus':
-      return body(-3.5, 3.5, 2.05, 2.55, c, [-2.4, 2.4])
+      // Its air conditioning on the roof, and a hatch.
+      return [...cityBus(paint('bus')), block(-2.2, 0.8, -0.95, 0.95, 3.0, 3.28, KIT, { x0: -2.1, x1: 0.7, inset: 0.06 }), block(2.2, 3.0, -0.45, 0.45, 3.0, 3.07, DARK)]
     case 'trolleybus':
       return [
-        ...body(-6, 6, 2.55, 3.0, c, [-3.9, 3.9]),
-        // Its two poles up to the wires, from a frame at the back of the roof.
-        [-4.8, -4.2, -0.5, 0.5, 3.12, 3.45, DARK],
-        [-4.6, 3.2, -0.42, -0.34, 3.85, 3.95, DARK],
-        [-4.6, 3.2, 0.34, 0.42, 3.85, 3.95, DARK],
-        [-4.6, -4.4, -0.42, 0.42, 3.45, 3.95, DARK],
+        ...cityBus(paint('trolleybus')),
+        // Its traction gear under covers on the roof, and its two poles trailing back up to the wires from a frame behind it.
+        block(0.4, 4.2, -0.9, 0.9, 3.0, 3.34, KIT, { x0: 0.5, x1: 4.1, inset: 0.08 }),
+        block(-2.4, -1.2, -0.6, 0.6, 3.0, 3.22, DARK),
+        ...[-0.32, 0.32].flatMap((y) => [bar([-1.8, y, 3.24], [-7.6, y * 1.15, 5.45], 0.08, DARK), block(-7.75, -7.4, y * 1.15 - 0.06, y * 1.15 + 0.06, 5.38, 5.52, DARK)]),
       ]
+    case 'minibus':
+      return minibus(paint('minibus'))
+    case 'tram-head':
+      return tramHead(paint('tram'))
+    case 'tram-tail':
+      return mirror(tramHead(paint('tram')))
+    case 'tram-mid':
+      return tramMid(paint('tram'))
+    case 'train-head':
+      return trainHead(paint('train'))
+    case 'train-tail':
+      return mirror(trainHead(paint('train')))
+    case 'train-car':
+      return trainCar(paint('train'), null)
+    case 'train-car-electric':
+      return trainCar(paint('train'), 'electric')
+    case 'train-car-diesel':
+      return trainCar(paint('train'), 'diesel')
   }
 }
 
-/** A model's triangles: positions and colours, each box without its bottom. */
-export function modelMesh(boxes: readonly Box[]): { positions: Float32Array; colors: Uint8Array; count: number } {
-  const count = boxes.length * 30
-  const positions = new Float32Array(count * 3)
-  const colors = new Uint8Array(count * 4)
-  let v = 0
-  for (const [x0, x1, y0, y1, z0, z1, color] of boxes) {
-    const quad = (a: number[], b: number[], c: number[], d: number[]) => {
-      for (const p of [a, b, c, a, c, d]) {
-        positions.set(p, v * 3)
-        colors.set(color, v * 4)
-        v++
+/** A model's triangles: positions and colours, each face fanned from its first corner. */
+export function modelMesh(solids: readonly Solid[]): { positions: Float32Array; colors: Uint8Array; count: number } {
+  const positions: number[] = []
+  const colors: number[] = []
+  for (const { faces, color } of solids) {
+    for (const face of faces) {
+      for (let k = 1; k + 1 < face.length; k++) {
+        for (const p of [face[0], face[k], face[k + 1]]) {
+          positions.push(...p)
+          colors.push(...color)
+        }
       }
     }
-    quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1])
-    quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1])
-    quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1])
-    quad([x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1])
-    quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1])
   }
-  return { positions, colors, count }
+  return { positions: new Float32Array(positions), colors: new Uint8Array(colors), count: positions.length / 3 }
 }
-
 
 const VERTEX = `#version 300 es
 precision highp float;
@@ -186,6 +397,8 @@ interface Pose {
   lat: number
   trk: number
   ahead?: [number, number][]
+  /** A train's traction if the feed says: a pantograph only on an electric one. */
+  traction?: 'diesel' | 'electric' | null
 }
 
 /**
@@ -225,21 +438,31 @@ export function alongPath(behind: readonly [number, number][], ahead: readonly [
   return [x + Math.cos(angle) * left * step, y + Math.sin(angle) * left * step, angle]
 }
 
-/** The vehicles of the layers that are on, where each is now. */
-function poses(now: number): Pose[] {
-  const { visible, hiddenModes } = useLayers.getState()
+/** How far past the view, degrees, a vehicle's last fix may lie and it still be drawn: more than one glides between two fixes. */
+const NEAR = 0.03
+
+/**
+ * The vehicles of the layers that are on, near the view (w, e, s, n), where each is now: worked out
+ * for the two thousand across the Baltic, every frame, it cost two milliseconds a frame.
+ */
+function poses(now: number, [w, e, s, n]: readonly number[]): Pose[] {
+  const { visible, hiddenModes, modeRegion } = useLayers.getState()
+  const pick = transitPick({ hiddenModes, modeRegion })
+  const trainRegions = regionsOf(modeRegion, 'train')
   const out: Pose[] = []
+  const far = (entity: { lon: number; lat: number }) => entity.lon < w - NEAR || entity.lon > e + NEAR || entity.lat < s - NEAR || entity.lat > n + NEAR
   if (isLayerOn(visible, 'transit', true)) {
     for (const vehicle of getEntities('transit') as TransitVehicle[]) {
-      if (hiddenModes[vehicle.props.mode]) continue
+      if (!picked(vehicle, pick) || far(vehicle)) continue
       const [lon, lat] = onLane(vehicle, now)
       out.push({ id: vehicle.id, kind: vehicle.props.mode, lon, lat, trk: headingAt(vehicle, now) ?? 0, ahead: vehicle.props.ahead })
     }
   }
   if (isLayerOn(visible, 'trains', true)) {
-    for (const train of getEntities('trains')) {
+    for (const train of getEntities('trains') as Train[]) {
+      if (far(train) || !trainShown(train, trainRegions)) continue
       const [lon, lat] = positionAt(train, now)
-      out.push({ id: train.id, kind: 'train', lon, lat, trk: headingAt(train, now) ?? train.trk ?? 0 })
+      out.push({ id: train.id, kind: 'train', lon, lat, trk: headingAt(train, now) ?? train.trk ?? 0, traction: train.props.traction })
     }
   }
   return out
@@ -371,8 +594,8 @@ class VehiclesLayer implements CustomLayerInterface {
     }
     // Each model's parts in view: x, y, z and the way each faces.
     const places = new Map<Model, number[]>(MODELS.map((kind) => [kind, []]))
-    for (const pose of poses(now)) {
-      const parts = PARTS[pose.kind]
+    for (const pose of poses(now, [w, e, s, n])) {
+      const parts = pose.traction === 'electric' ? ELECTRIC_TRAIN : pose.traction === 'diesel' ? DIESEL_TRAIN : PARTS[pose.kind]
       const articulated = parts.length > 1
       if (articulated) this.remember(pose, now)
       if (pose.lon < w || pose.lon > e || pose.lat < s || pose.lat > n) continue

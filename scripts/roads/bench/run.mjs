@@ -1,6 +1,8 @@
 // Renders a lane-builder variant at the test places, each beside the LĢIA orthophoto of the same ground.
 //   node run.mjs <path/to/lanes.mjs> <outDir> [place,place]   (places: interchange, juglas, centre, station)
 // Writes <outDir>/<place>.png (the render), <place>-pair.jpg (render | photo) and <place>.geojson; prints a line a place.
+// PAINT=1 reads the photo's paint as it builds; FITS=1 puts the roads where scripts/roads/photo-fit.ts measured
+// them (roads/photo, or ROADS_PHOTO_DIR), as the server does.
 // A variant may export extra(bbox) -> Promise<{ways?, features?}> to add its own data (traced edges, lidar…).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -9,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { paintNear } from '../../../server/streets/paint.mjs'
+import { fitsIn } from '../../../server/streets/photoFit.mjs'
 import { render } from './render.mjs'
 
 const require = createRequire(import.meta.url)
@@ -99,7 +102,8 @@ for (const [name, bbox] of Object.entries(PLACES)) {
   const { ways, nodes } = roads(bbox)
   const extra = mod.extra ? await mod.extra(bbox) : {}
   const paint = process.env.PAINT === '1' ? await paintNear([[bbox[0] - 0.002, bbox[1] - 0.001, bbox[2] + 0.002, bbox[3] + 0.001]]) : undefined
-  const fc = mod.buildRoads([...ways, ...(extra.ways ?? [])], nodes, bbox, { paint, laneGraph: true })
+  const fits = process.env.FITS === '1' ? (fitsIn(process.env.ROADS_PHOTO_DIR ?? join(ROADS, '..', 'photo'), [bbox[0] - 0.004, bbox[1] - 0.002, bbox[2] + 0.004, bbox[3] + 0.002]) ?? undefined) : undefined
+  const fc = mod.buildRoads([...ways, ...(extra.ways ?? [])], nodes, bbox, { paint, fits, laneGraph: true })
   if (fc.laneGraph) console.log(name, 'lane links', fc.laneGraph.links, 'from or to nowhere', fc.laneGraph.broken.length, JSON.stringify(fc.laneGraph.broken.slice(0, 6).map((b) => `${b.what} ${b.way} lane ${b.lane}/${b.of} ${b.highway}`)))
   if (extra.features) fc.features.push(...extra.features)
   writeFileSync(join(outDir, `${name}.geojson`), JSON.stringify(fc))

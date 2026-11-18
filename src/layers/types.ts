@@ -2,6 +2,7 @@ import type { Layer } from '@deck.gl/core'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import type { Entity } from '../../shared/entity'
 import type { FeedId } from '../../shared/feeds'
+import type { PlaceRef } from '../../shared/community'
 import type { Attribution } from '../../shared/origins'
 import { t } from '../i18n'
 import type { Stat } from '../state/feeds'
@@ -47,6 +48,11 @@ export interface InspectorModel {
   links: { label: string; href: string }[]
   /** Things to do with it inside the app, such as opening the window that says more. */
   actions?: { label: string; run(): void }[]
+  /**
+   * A place visitors can add to: deals now, reviews later. `kind` is what the map calls it
+   * (supermarket, cafe); `shop` marks one that sells things, where a deal can be added.
+   */
+  place?: PlaceRef & { kind?: string; shop?: boolean }
 }
 
 /** A fixed feature on the map (an airfield, a substation) picked for the inspector. */

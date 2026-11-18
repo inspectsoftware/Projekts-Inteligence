@@ -12,12 +12,27 @@ const MAX_EXTRAPOLATION_S = 25
  * glide, about the feed's refresh; how long one really takes is worked out from the vehicle's speed.
  */
 const GLIDE_MS: Partial<Record<EntityKind, number>> = { transit: 2000, train: 4000 }
+/** The pace of a vehicle seen moving for the first time with no speed of its own, m/s. */
+const FIRST_MPS = 8
+/**
+ * Never faster than this, m/s: a fix that changed twice in quick succession (vehicles report when
+ * they like, not with the file), or a speed the feed got wrong, made a bus race 200 m in 3 s.
+ */
+const TOP_MPS: Partial<Record<EntityKind, number>> = { transit: 20, train: 45 }
 /** Never stretch one glide past this: a vehicle that went quiet catches up rather than crawls. */
 const MAX_GLIDE_MS = 30_000
 /** A step back shorter than this is the GPS wavering at a stop, not the vehicle reversing: it stays put. */
 const JITTER_M = 30
 /** A jump longer than this is a vehicle seen again after a gap, not motion: it is shown there at once. */
 const TELEPORT_M = 2000
+/**
+ * A fix this far behind where it is drawn, the way it is heading, is a late fix or the vehicle
+ * having been drawn a little ahead: it waits there rather than sliding back. Still behind after
+ * HOLD_MS, the drawing was wrong, and it is eased back to the fix in one short glide. Further back
+ * than this it is put at the fix at once rather than driven backwards across whatever lies between.
+ */
+const HOLD_BACK_M = 300
+const HOLD_MS = 15_000
 
 interface Glide {
   /** The way from where it was drawn to its latest fix: two points, or the bends of its route between. */
@@ -29,13 +44,15 @@ interface Glide {
   duration: number
   /** The fix it is gliding to, by its time, so a new fix is noticed. */
   ts: number
-  /** When its position last changed, by the feed's clock: many feeds repeat a fix for several refreshes. */
+  /** When its position last changed, by the feed's clock (NaN until it has): many feeds repeat a fix for several refreshes. */
   moved: number
   /** Last asked about, for forgetting vehicles that have gone. */
   seen: number
   /** Its route on from the latest fix (TransitProps.ahead), and how fast it goes, m/s: for keeping it moving until the next fix. */
   ahead: Pick<Glide, 'points' | 'walked'> | null
   speed: number
+  /** Since when it has waited for a fix that landed behind it, or 0. */
+  held: number
 }
 
 /**
@@ -72,8 +89,9 @@ function along(glide: Glide, now: number): { at: [number, number]; trk: number |
     if (d > 0) return pointOn(glide.ahead, d)
   }
   const f = Math.min(1, Math.max(0, (now - glide.at) / glide.duration))
-  // Eased at both ends, so a bus pulling up at a stop slows into it.
-  return pointOn(glide, f * f * (3 - 2 * f) * glide.walked[glide.walked.length - 1])
+  // At an even pace: eased at both ends, each glide stopped dead at every fix and set off again, a
+  // bus lurching forward every few seconds.
+  return pointOn(glide, f * glide.walked[glide.walked.length - 1])
 }
 
 /** The point d metres along a track, and which way the track runs there. */
@@ -105,18 +123,49 @@ function routeProp(entity: Entity, name: 'path' | 'ahead'): [number, number][] |
 
 /**
  * The way from where a vehicle is drawn to its new fix: along the street it took where the feed
- * says, joined at the point of that street nearest to where it is drawn (it may already be a little
- * way along it), else straight.
+ * says, joined at the stretch of that street nearest to where it is drawn (it may already be a little
+ * way along it, past a bend), else straight. Exported for tests.
  */
-function wayFrom(drawn: [number, number], path: [number, number][] | null, fix: [number, number]): [number, number][] {
+export function wayFrom(drawn: [number, number], path: [number, number][] | null, fix: [number, number]): [number, number][] {
   if (!path) return [drawn, fix]
-  let from = 0
+  // On from the end of the stretch it is on: never back to that stretch's start.
+  return [drawn, ...path.slice(nearestOn(drawn, path).from)]
+}
+
+/**
+ * The stretch of a path nearest a point (the index of its end), how far off it the point is, and how
+ * much of the path is left on from there, in metres.
+ */
+function nearestOn(drawn: [number, number], path: [number, number][]): { from: number; off: number; left: number } {
+  let from = 1
   let best = Infinity
-  path.forEach((point, i) => {
-    const d = metres(drawn, point)
-    if (d < best) [best, from] = [d, i]
-  })
-  return [drawn, ...path.slice(from === 0 ? 0 : from)]
+  let rest = 0
+  const k = Math.cos(drawn[1] * (Math.PI / 180))
+  for (let i = 1; i < path.length; i++) {
+    const [a, b] = [path[i - 1], path[i]]
+    const [dx, dy] = [(b[0] - a[0]) * k, b[1] - a[1]]
+    const len = dx * dx + dy * dy
+    const f = len === 0 ? 0 : Math.max(0, Math.min(1, (((drawn[0] - a[0]) * k) * dx + (drawn[1] - a[1]) * dy) / len))
+    const d = metres(drawn, [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])])
+    // The first of equally near stretches: a line that doubles back is joined where it is drawn, not on its way back.
+    if (d < best - 0.5) [best, from, rest] = [d, i, (1 - f) * metres(a, b)]
+  }
+  let left = rest
+  for (let i = from + 1; i < path.length; i++) left += metres(path[i - 1], path[i])
+  return { from, off: best, left }
+}
+
+/**
+ * Drawn this near the way the feed says a vehicle went, short of its end, it is going on along it,
+ * whatever the new fix's own heading says: round a terminus loop or a sharp bend between two fixes
+ * the fix lies behind the vehicle by its heading, and is still ahead along the street.
+ */
+const ON_PATH_M = 20
+/** Exported for tests. */
+export function aheadOnPath(drawn: [number, number], path: [number, number][] | null): boolean {
+  if (!path) return false
+  const { off, left } = nearestOn(drawn, path)
+  return off < ON_PATH_M && left > 2
 }
 
 /**
@@ -126,19 +175,21 @@ function wayFrom(drawn: [number, number], path: [number, number][] | null, fix: 
  */
 function durationFor(length: number, entity: Entity, sinceMoved: number, shortest: number): number {
   const speed = entity.spd ?? 0
-  const ms = speed > 1 ? (length / speed) * 1000 : sinceMoved
-  return Math.min(MAX_GLIDE_MS, Math.max(shortest, ms))
+  // Its first move since the page opened: how long it took is not known yet, so at a town bus's pace.
+  const ms = speed > 1 ? (length / speed) * 1000 : Number.isNaN(sinceMoved) ? (length / FIRST_MPS) * 1000 : sinceMoved
+  return Math.min(MAX_GLIDE_MS, Math.max(shortest, ms, (length / (TOP_MPS[entity.kind] ?? Infinity)) * 1000))
 }
 
 function glideOf(entity: Entity, now: number, shortest: number): Glide {
   const fix: [number, number] = [entity.lon, entity.lat]
   let glide = glides.get(entity.id)
   if (!glide) {
-    glide = { ...track([fix]), at: now, duration: shortest, ts: entity.ts, moved: entity.ts, seen: now, ahead: null, speed: 0 }
+    glide = { ...track([fix]), at: now, duration: shortest, ts: entity.ts, moved: NaN, seen: now, ahead: null, speed: 0, held: 0 }
     glides.set(entity.id, glide)
   }
   glide.seen = now
-  if (glide.ts !== entity.ts) {
+  // A fix older than the one it is gliding to (a feed answering late, a cached copy) says nothing new.
+  if (entity.ts > glide.ts) {
     const { at: drawn } = along(glide, now)
     const last = glide.points[glide.points.length - 1]
     const changed = last[0] !== fix[0] || last[1] !== fix[1]
@@ -147,19 +198,26 @@ function glideOf(entity: Entity, now: number, shortest: number): Glide {
     const step = metres(drawn, fix)
     glide.ts = entity.ts
     const ahead = routeProp(entity, 'ahead')
+    // Behind where it is drawn, by its heading, unless it is drawn on the way it went, short of the fix.
+    const back = changed && !aheadOnPath(drawn, routeProp(entity, 'path')) && backwards(drawn, fix, entity.trk)
     if (!changed) {
-      // The same fix again: carry on with the glide under way. A vehicle stood still that long has stopped.
-      if (sinceMoved > PREDICT_MS) glide.speed = 0
-    } else if (step > TELEPORT_M) Object.assign(glide, track([fix]), { at: now, duration: shortest, ahead: null, speed: 0 })
-    // Holds still rather than twitching back a few metres.
-    else if (step < JITTER_M && backwards(drawn, fix, entity.trk)) Object.assign(glide, track([drawn]), { at: now, duration: shortest, ahead: null, speed: 0 })
+      // The same fix again: carry on with the glide under way. A vehicle stood still that long has
+      // stopped: where it is drawn, rather than drawn back to the fix from as far on as it was carried.
+      if (sinceMoved > PREDICT_MS && glide.speed > 0) Object.assign(glide, track([along(glide, now).at]), { at: now, duration: shortest, ahead: null, speed: 0 })
+    } else if (step > TELEPORT_M) Object.assign(glide, track([fix]), { at: now, duration: shortest, ahead: null, speed: 0, held: 0 })
+    else if (back && (step < JITTER_M || (step < HOLD_BACK_M && now - (glide.held || now) < HOLD_MS))) {
+      // Holds still rather than twitching back a few metres, or sliding back on a late fix.
+      Object.assign(glide, track([drawn]), { at: now, duration: shortest, ahead: null, speed: 0, held: glide.held || now })
+    } else if (back && step >= HOLD_BACK_M) Object.assign(glide, track([fix]), { at: now, duration: shortest, ahead: null, speed: 0, held: 0 })
+    // Still behind after HOLD_MS: the drawing was wrong. Eased back to the fix, a short way, rather than jumped.
+    else if (back) Object.assign(glide, track([drawn, fix]), { at: now, duration: shortest, ahead: null, speed: 0, held: 0 })
     else {
       const way = track(wayFrom(drawn, routeProp(entity, 'path'), fix))
       const length = way.walked[way.walked.length - 1]
       const duration = durationFor(length, entity, sinceMoved, shortest)
       // Its pace: what the feed says, else what it just covered; none if it barely moved.
       const speed = (entity.spd ?? 0) > 1 ? entity.spd! : length > 5 ? (length / duration) * 1000 : 0
-      Object.assign(glide, way, { at: now, duration, ahead: ahead ? track(ahead) : null, speed })
+      Object.assign(glide, way, { at: now, duration, ahead: ahead ? track(ahead) : null, speed, held: 0 })
     }
   }
   // Now and then, forget vehicles not drawn for a few minutes.

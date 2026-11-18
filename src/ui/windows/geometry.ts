@@ -61,10 +61,23 @@ export const MARGIN = 12
 
 const SNAP: SnapOptions = { threshold: 28, gap: 8, grid: 8 }
 
-/** The usable area: below the top bars and above the HUD, with a margin all round. */
+/** The width the side menu takes from the left edge while it is open on a wide screen (ui/SideMenu.tsx). */
+let menuInset = 0
+
+/** Sent on the window when the menu's width changes; the windows lay themselves out again on it (the map need not). */
+export const MENU_INSET_EVENT = 'menu-inset'
+
+/** Windows move out from under the menu as it opens, and back to where they were as it closes. */
+export function setMenuInset(px: number): void {
+  if (px === menuInset) return
+  menuInset = px
+  window.dispatchEvent(new Event(MENU_INSET_EVENT))
+}
+
+/** The usable area: below the top bars, right of the side menu and above the HUD, with a margin all round. */
 export function usableBounds(viewport: Size): Bounds {
   return {
-    left: MARGIN,
+    left: MARGIN + menuInset,
     top: CHROME.top + MARGIN,
     right: viewport.w - MARGIN,
     bottom: viewport.h - CHROME.bottom - MARGIN,

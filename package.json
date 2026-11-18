@@ -18,7 +18,8 @@
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "roads:photo-fit": "tsx scripts/roads/photo-fit.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",

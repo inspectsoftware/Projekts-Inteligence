@@ -69,9 +69,18 @@ function runs(index: GtfsIndex, trip: GtfsTrip, day: ReturnType<typeof balticDay
 /**
  * The kind a vehicle is matched as against this timetable: as it reports itself, but a "trolleybus"
  * where the timetable has none is a bus (Tallinn ran its last trolleybuses in 2023; its feed still
- * calls the buses on their lines trolleybuses).
+ * calls the buses on their lines trolleybuses), and a "bus" on a route only minibuses run is a minibus
+ * (stops.lt's files call Klaipėda's M6 and M8 and Šiauliai's P lines buses).
  */
-export function modeIn(index: GtfsIndex, mode: string): string {
+export function modeIn(index: GtfsIndex, mode: string, route?: string | null): string {
+  if (mode === 'bus' && route) {
+    if (!index.minibusRoutes) {
+      const kinds = new Map<string, boolean>()
+      for (const { short, minibus } of index.routes) if (short) kinds.set(short.toLowerCase(), (kinds.get(short.toLowerCase()) ?? true) && minibus === true)
+      index.minibusRoutes = new Set([...kinds].filter(([, only]) => only).map(([short]) => short))
+    }
+    return index.minibusRoutes.has(route.toLowerCase()) ? 'minibus' : mode
+  }
   if (mode !== 'trolleybus') return mode
   const known = (index.hasTrolleybuses ??= index.routes.some((route) => route.type === 11 || route.type === 800))
   return known ? mode : 'bus'
@@ -130,9 +139,11 @@ export function progress(index: GtfsIndex, trip: GtfsTrip, fix: VehicleFix, seco
  * The timetable trip a vehicle is running, and the service day it belongs to (yesterday's, for a
  * trip timed past midnight). By the trip id where the feed gives one; else by the route and, where
  * the feed says, the minute the trip set out; else by the route alone, picking the running trip
- * whose line and timetable fit the vehicle's place best.
+ * whose line and timetable fit the vehicle's place best. Only `loose`, where no trip set out that
+ * minute, by the route alone all the same: right for putting a vehicle on its line (snapToRoute checks
+ * it runs that line's way), not for its card, which would show another trip's stops and times.
  */
-export function findTrip(index: GtfsIndex, fix: VehicleFix, now: number): { trip: GtfsTrip; day: ReturnType<typeof balticDay> } | null {
+export function findTrip(index: GtfsIndex, fix: VehicleFix, now: number, loose = false): { trip: GtfsTrip; day: ReturnType<typeof balticDay> } | null {
   const today = balticDay(now)
   const days = [today, dayBefore(today)]
 
@@ -148,14 +159,19 @@ export function findTrip(index: GtfsIndex, fix: VehicleFix, now: number): { trip
 
   const candidates = (index.tripsByRoute.get(fix.route.toLowerCase()) ?? []).map((i) => index.trips[i]).filter((trip) => fitsMode(index.routes[trip.route].type, fix.mode))
   let best: { trip: GtfsTrip; day: ReturnType<typeof balticDay>; score: number } | null = null
-  for (const day of days) {
-    for (const trip of candidates) {
-      if (fix.start !== undefined && Math.abs(Math.round(trip.times[0] / 60) - fix.start) > 1) continue
-      if (day.second < trip.times[0] - SLACK_S || day.second > trip.times.at(-1)! + SLACK_S || !runs(index, trip, day)) continue
-      const { off, delay } = progress(index, trip, fix, day.second)
-      if (off > MAX_OFF_ROUTE_M) continue
-      const score = off + Math.abs(delay) * METRES_PER_SECOND
-      if (!best || score < best.score) best = { trip, day, score }
+  // By the minute it set out first; where no trip of the timetable set out then (Rīga's feed gives
+  // minutes its timetable often does not have), by its line and time alone.
+  for (const byStart of fix.start === undefined ? [false] : loose ? [true, false] : [true]) {
+    if (best) break
+    for (const day of days) {
+      for (const trip of candidates) {
+        if (byStart && Math.abs(Math.round(trip.times[0] / 60) - fix.start!) > 1) continue
+        if (day.second < trip.times[0] - SLACK_S || day.second > trip.times.at(-1)! + SLACK_S || !runs(index, trip, day)) continue
+        const { off, delay } = progress(index, trip, fix, day.second)
+        if (off > MAX_OFF_ROUTE_M) continue
+        const score = off + Math.abs(delay) * METRES_PER_SECOND
+        if (!best || score < best.score) best = { trip, day, score }
+      }
     }
   }
   return best && { trip: best.trip, day: best.day }
@@ -216,11 +232,11 @@ export interface Snapped {
 }
 
 export function snapToRoute(index: GtfsIndex, fix: VehicleFix & { trk?: number }, now: number): Snapped | null {
-  const found = findTrip(index, fix, now)
+  const found = findTrip(index, fix, now, true)
   if (!found || found.trip.shape < 0) return null
   const { trip } = found
   const shape = index.shapes[trip.shape]
-  let best: (Snapped & { score: number }) | null = null
+  let best: (Snapped & { score: number; turn: number }) | null = null
   let walked = 0
   for (let i = 2; i < shape.length; i += 2) {
     const a = { lon: shape[i - 2], lat: shape[i - 1] }
@@ -232,12 +248,15 @@ export function snapToRoute(index: GtfsIndex, fix: VehicleFix & { trk?: number }
       const turn = fix.trk === undefined ? 0 : Math.abs(((trk - fix.trk + 540) % 360) - 180)
       const score = off + (turn > 90 ? SNAP_M : 0)
       if (!best || score < best.score) {
-        best = { lon: a.lon + f * (b.lon - a.lon), lat: a.lat + f * (b.lat - a.lat), trk, shape: found.trip.shape, along: walked + f * length, score }
+        best = { lon: a.lon + f * (b.lon - a.lon), lat: a.lat + f * (b.lat - a.lat), trk, shape: found.trip.shape, along: walked + f * length, score, turn }
       }
     }
     walked += length
   }
-  if (!best) return null
+  // Only stretches running against it near: the trip back the other way, taken for its own (both start
+  // the same minute), or the line's other side of the street. Put on it, the vehicle was drawn turned
+  // round and flicking from one side to the other; left for the line of its route that runs its way.
+  if (!best || best.turn > 90) return null
   const { next } = progress(index, trip, fix, found.day.second)
   const stop = next < trip.stops.length ? index.stops[trip.stops[next]] : null
   const nextStop = stop ? alongOf(shape, stop.lon, stop.lat, best.along) : null
@@ -272,6 +291,31 @@ export function pathAlong(shape: Float64Array, from: number, to: number): [numbe
 }
 
 /**
+ * A vehicle's last few places along one line, oldest first, each with when it went on from there
+ * (0 for where it is now): so the way it is given for the map reaches back a few fixes, and a map that
+ * missed a refresh, or the one fix it moved on, still has the street to follow rather than a straight cut.
+ */
+export type Trail = { along: number; left: number }[]
+/** How far back a trail reaches: the place before the latest always, older ones left this lately. */
+const TRAIL_MS = 20_000
+const TRAIL_FIXES = 4
+
+/** The trail on to `along` metres along the same line (no further back than its last place). */
+export function trailOn(trail: Trail, along: number, now: number): Trail {
+  const last = trail.at(-1)
+  if (!last) return [{ along, left: 0 }]
+  if (last.along === along) return trail
+  return [...trail.slice(0, -1), { along: last.along, left: now }, { along, left: 0 }].slice(-TRAIL_FIXES)
+}
+
+/** Where along its line the way a vehicle is given starts: the place before its latest, or an older one it left within TRAIL_MS. */
+export function trailStart(trail: Trail, now: number): number {
+  let i = Math.max(0, trail.length - 2)
+  while (i > 0 && now - trail[i - 1].left < TRAIL_MS) i--
+  return trail[i].along
+}
+
+/**
  * Which way the nearest of a route's lines runs by a point, degrees from north, or undefined when
  * none passes within `within` metres: for a vehicle standing at its terminus, off its trip's line,
  * that reports no heading, so it is drawn along its street rather than pointing north.
@@ -296,23 +340,82 @@ export function lineBearingNear(index: GtfsIndex, route: string | null, mode: st
   return best?.trk
 }
 
+/** Each line's west, south, east and north edges. */
+const bounds = new WeakMap<Float64Array, [number, number, number, number]>()
+
+function boundsOf(shape: Float64Array): [number, number, number, number] {
+  let held = bounds.get(shape)
+  if (!held) {
+    held = [Infinity, Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < shape.length; i += 2) {
+      held[0] = Math.min(held[0], shape[i])
+      held[1] = Math.min(held[1], shape[i + 1])
+      held[2] = Math.max(held[2], shape[i])
+      held[3] = Math.max(held[3], shape[i + 1])
+    }
+    bounds.set(shape, held)
+  }
+  return held
+}
+
+/** Metres along each line to each of its points, for telling how far along it a point found by its stretch lies. */
+const walkedAlong = new WeakMap<Float64Array, Float64Array>()
+
+function walkedOf(shape: Float64Array): Float64Array {
+  let held = walkedAlong.get(shape)
+  if (!held) {
+    held = new Float64Array(shape.length / 2)
+    for (let i = 2; i < shape.length; i += 2) held[i / 2] = held[i / 2 - 1] + metres(shape[i - 2], shape[i - 1], shape[i], shape[i + 1])
+    walkedAlong.set(shape, held)
+  }
+  return held
+}
+
+/** Each timetable's lines put on the streets, by the kind of vehicle that runs them: worked out once. */
+const linesOfMode = new WeakMap<GtfsIndex, Map<string, { done: number; shapes: number[] }>>()
+
+function streetLinesOf(index: GtfsIndex, mode: string): number[] {
+  let byMode = linesOfMode.get(index)
+  if (!byMode) linesOfMode.set(index, (byMode = new Map()))
+  // Worked out again while lines are still being put on the streets.
+  const done = index.onStreets?.reduce((sum, on) => sum + (on ? 1 : 0), 0) ?? 0
+  let held = byMode.get(mode)
+  if (!held || held.done !== done) {
+    const shapes = new Set<number>()
+    for (const trip of index.trips) if (trip.shape >= 0 && index.onStreets?.[trip.shape] && fitsMode(index.routes[trip.route].type, mode)) shapes.add(trip.shape)
+    held = { done, shapes: [...shapes] }
+    byMode.set(mode, held)
+  }
+  return held.shapes
+}
+
 /**
  * The nearest point to a vehicle on any of its route's lines put in their lanes (streets.ts), within
  * `within` metres and running its way (within 90° of its heading, where it has one): for a vehicle
  * running its route but matched to none of its trips (off its timetable, or a trip it does not
- * list), so it is drawn in its lane all the same rather than where its GPS puts it. Null where none is.
+ * list), so it is drawn in its lane all the same rather than where its GPS puts it. With no route,
+ * any line of its kind: a tram is on tram tracks, a bus on a street buses run on. Null where none is.
  */
-export function onRouteNear(index: GtfsIndex, route: string | null, mode: string, lon: number, lat: number, trk: number | undefined, within = 25): { lon: number; lat: number; trk: number } | null {
-  if (!route || !index.onStreets) return null
+export function onRouteNear(index: GtfsIndex, route: string | null, mode: string, lon: number, lat: number, trk: number | undefined, within = 25): { lon: number; lat: number; trk: number; shape: number; along: number } | null {
+  if (!index.onStreets) return null
   const shapes = new Set<number>()
-  for (const i of index.tripsByRoute.get(route.toLowerCase()) ?? []) {
+  if (route === null) for (const shape of streetLinesOf(index, mode)) shapes.add(shape)
+  for (const i of route === null ? [] : (index.tripsByRoute.get(route.toLowerCase()) ?? [])) {
     const trip = index.trips[i]
     if (trip.shape >= 0 && index.onStreets[trip.shape] && fitsMode(index.routes[trip.route].type, mode)) shapes.add(trip.shape)
   }
-  let best: { off: number; lon: number; lat: number; trk: number } | null = null
+  let best: { off: number; lon: number; lat: number; trk: number; shape: number; along: number } | null = null
+  // A cheap first look in degrees, so a whole town's lines are gone through quickly.
+  const dLat = within / 110_000
+  const dLon = dLat / Math.cos(lat * (Math.PI / 180))
   for (const at of shapes) {
     const shape = index.shapes[at]
+    const [w, s, e, n] = boundsOf(shape)
+    if (lon < w - dLon || lon > e + dLon || lat < s - dLat || lat > n + dLat) continue
+    const walked = walkedOf(shape)
     for (let i = 2; i < shape.length; i += 2) {
+      if ((shape[i - 1] < lat - dLat && shape[i + 1] < lat - dLat) || (shape[i - 1] > lat + dLat && shape[i + 1] > lat + dLat)) continue
+      if ((shape[i - 2] < lon - dLon && shape[i] < lon - dLon) || (shape[i - 2] > lon + dLon && shape[i] > lon + dLon)) continue
       const a = { lon: shape[i - 2], lat: shape[i - 1] }
       const b = { lon: shape[i], lat: shape[i + 1] }
       if (a.lon === b.lon && a.lat === b.lat) continue
@@ -321,10 +424,10 @@ export function onRouteNear(index: GtfsIndex, route: string | null, mode: string
       const way = bearing(a.lon, a.lat, b.lon, b.lat)
       // The line the other way, for a two-way route on the same street: the lane across the road.
       if (trk !== undefined && Math.abs(((way - trk + 540) % 360) - 180) > 90) continue
-      best = { off, lon: a.lon + f * (b.lon - a.lon), lat: a.lat + f * (b.lat - a.lat), trk: Math.round(way) }
+      best = { off, lon: a.lon + f * (b.lon - a.lon), lat: a.lat + f * (b.lat - a.lat), trk: Math.round(way), shape: at, along: walked[i / 2 - 1] + f * (walked[i / 2] - walked[i / 2 - 1]) }
     }
   }
-  return best && { lon: best.lon, lat: best.lat, trk: best.trk }
+  return best && { lon: best.lon, lat: best.lat, trk: best.trk, shape: best.shape, along: best.along }
 }
 
 /** A stop or a signal this far from a line is not on it. */

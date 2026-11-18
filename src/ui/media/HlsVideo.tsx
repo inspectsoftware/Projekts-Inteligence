@@ -9,11 +9,18 @@ interface HlsVideoProps {
   title: string
   /** A still to show until the first frame arrives. */
   poster?: string
+  /** Called when the stream fails for good or the player cannot load; it keeps trying meanwhile. */
+  onFatal?(): void
 }
 
 /** A live HLS stream: muted, started at once, with the browser's own controls. Mount it only once the visitor asks. */
-export function HlsVideo({ src, title, poster }: HlsVideoProps) {
+export function HlsVideo({ src, title, poster, onFatal }: HlsVideoProps) {
   const ref = useRef<HTMLVideoElement>(null)
+  // Read when it happens, so a new callback does not start the stream again.
+  const fatal = useRef(onFatal)
+  useEffect(() => {
+    fatal.current = onFatal
+  })
   const [note, setNote] = useState<string | null>(null)
 
   useEffect(() => {
@@ -43,13 +50,17 @@ export function HlsVideo({ src, title, poster }: HlsVideoProps) {
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError()
           // Camera links drop now and then: ask again from the start rather than give up.
           setNote(t('No signal: trying again'))
+          fatal.current?.()
           clearTimeout(retry)
           retry = setTimeout(() => hls.loadSource(src), 5000)
         })
         hls.loadSource(src)
         hls.attachMedia(video)
       })
-      .catch(() => setNote(t('The player could not be loaded')))
+      .catch(() => {
+        setNote(t('The player could not be loaded'))
+        fatal.current?.()
+      })
     return () => {
       gone = true
       clearTimeout(retry)

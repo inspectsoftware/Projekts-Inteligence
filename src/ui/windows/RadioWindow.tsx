@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { RADIO_CREDIT, type RadioBy, type RadioResponse, type RadioStation } from '../../../shared/radio'
-import { t } from '../../i18n'
+import { RADIO_CREDIT, type RadioBy, type RadioResponse, type RadioStation, homeCountry } from '../../../shared/radio'
+import { lang, t } from '../../i18n'
 import { Segmented } from '../kit'
 
 const BY = [
@@ -9,17 +9,22 @@ const BY = [
   { id: 'tag', label: t('Genre'), hint: t('Stations tagged with a genre, such as jazz or news') },
 ] as const
 
-type Found = { state: 'idle' | 'searching' | 'failed' } | { state: 'done'; stations: RadioStation[] }
+type Found = { state: 'searching' | 'failed' } | { state: 'done'; stations: RadioStation[] }
 
-/** Looks for stations a moment after the typing stops. */
-function useStations(by: RadioBy, query: string): Found {
+/** Fewer than two letters are not searched for: the reader's home country's stations are listed instead. */
+const isHome = (query: string) => query.trim().length < 2
+
+/** Looks for stations a moment after the typing stops. Until two letters are typed, the reader's home country's stations are listed, so the window is never empty. */
+function useStations(typedBy: RadioBy, query: string): Found {
   // The answer and the search it answers: one for an earlier search is not shown.
   const [answer, setAnswer] = useState<{ key: string; found: Found } | null>(null)
-  const asked = query.trim()
+  const typed = query.trim()
+  const home = isHome(query)
+  const by: RadioBy = home ? 'country' : typedBy
+  const asked = home ? homeCountry(lang) : typed
   const key = `${by}:${asked}`
 
   useEffect(() => {
-    if (asked.length < 2) return
     const setFound = (found: Found) => setAnswer({ key, found })
     const controller = new AbortController()
     const timer = setTimeout(() => {
@@ -36,7 +41,6 @@ function useStations(by: RadioBy, query: string): Found {
     }
   }, [by, asked, key])
 
-  if (asked.length < 2) return { state: 'idle' }
   return answer?.key === key ? answer.found : { state: 'searching' }
 }
 
@@ -66,7 +70,8 @@ export function RadioWindow() {
           />
           {found.state === 'done' && (
             <span role="status" className="shrink-0 text-[10px] tracking-[0.12em] text-fg-mute uppercase tabular-nums">
-              {t('Stations: {n}', { n: found.stations.length })}
+              {/* The home list is not an answer to the letter typed, so it is named rather than counted. */}
+              {isHome(query) ? t('Stations of {country}', { country: t(homeCountry(lang)) }) : t('Stations: {n}', { n: found.stations.length })}
             </span>
           )}
         </div>
@@ -87,7 +92,7 @@ export function RadioWindow() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {found.state !== 'done' ? (
           <p className="p-3 text-fg-mute">
-            {found.state === 'searching' ? t('Searching…') : found.state === 'failed' ? t('The station list cannot be reached right now') : t('Type at least two letters.')}
+            {found.state === 'searching' ? t('Searching…') : t('The station list cannot be reached right now')}
           </p>
         ) : found.stations.length === 0 ? (
           <p className="p-3 text-fg-mute">{t('No station matches')}</p>

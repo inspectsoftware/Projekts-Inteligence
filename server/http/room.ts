@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { CHAT_MAX_TEXT, type ChatMessage, type ChatRefusal, type Identity, type NameRefusal, isChatName, isVisitorId } from '../../shared/room'
+import { CHAT_MAX_TEXT, type ChatMessage, type ChatRefusal, DIRECTION_MARKS, type Identity, type NameRefusal, isChatName, isVisitorId } from '../../shared/room'
 
 const ONLINE_MS = 90_000
 const KEEP_MS = 24 * 3600_000
@@ -15,8 +15,6 @@ const UID_CHARS = 16
 /** Browsers one address may hold in the room, and how many of them the count of visitors believes. */
 const MAX_PER_ADDRESS = 20
 const ONLINE_PER_ADDRESS = 5
-/** Marks that reorder text on screen, so a message cannot read as something it does not say. */
-const DIRECTION_MARKS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
 
 const ADJECTIVES = [
   'Amber', 'Arctic', 'Bold', 'Brisk', 'Calm', 'Clever', 'Copper', 'Crimson', 'Dusty', 'Eager',

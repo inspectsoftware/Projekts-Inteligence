@@ -6,9 +6,11 @@ import { t } from '../i18n'
 import { formatLat, formatLon } from '../lib/coords'
 import { formatAge, formatBearing, formatInt } from '../lib/format'
 import { type VehicleIcon, getIconAtlas, vehicleFill } from '../map/icons'
+import { getMap } from '../map/instance'
 import { headingAt, positionAt } from '../map/motion'
 import { getEntities } from '../runtime/entityStore'
-import { useLayers } from '../state/layers'
+import { picked } from '../../shared/transitPick'
+import { transitPick, useLayers } from '../state/layers'
 import { HALO, LABEL_FONT, SELECTED, iconScale, memoLast, selectionRing } from './common'
 import { PIN_ZOOM, pinLayer, pinPx } from './pins'
 import { vehiclesIn3d } from '../map/threeD'
@@ -64,10 +66,38 @@ const labelledOnce = memoLast((data: TransitVehicle[], zoomStep: number, selecte
   labelled(data, zoomStep / 4, [selectedId, hoveredId]),
 )
 
-/** The vehicles of the modes being shown; the selected one whatever its mode, as it was asked for by name. */
-const shownVehicles = memoLast((all: TransitVehicle[], hiddenModes: Record<string, boolean>, selectedId: string | null) =>
-  all.filter((vehicle) => !hiddenModes[vehicle.props.mode] || vehicle.id === selectedId),
-)
+/**
+ * The vehicles of the modes and regions being shown; the selected one whatever its mode, as it was asked
+ * for by name. The server sends only those anyway (shared/transitPick.ts), bar a frame from the past.
+ */
+const shownVehicles = memoLast((all: TransitVehicle[], hiddenModes: Record<string, boolean>, modeRegion: Record<string, readonly string[]>, selectedId: string | null) => {
+  const pick = transitPick({ hiddenModes, modeRegion })
+  return all.filter((vehicle) => picked(vehicle, pick) || vehicle.id === selectedId)
+})
+
+/** How far round the view, degrees, vehicles are still drawn: more than one glides in a refresh, and a pan of a few streets keeps the same ones. */
+const VIEW_MARGIN = 0.03
+
+/**
+ * The map's view widened by VIEW_MARGIN and snapped out to that grid, as "w,s,e,n": the same box
+ * while the camera moves within it, so the vehicles in it are picked out again only when it changes.
+ */
+export function viewBox(): string {
+  const bounds = getMap()?.getBounds()
+  if (!bounds) return ''
+  const snap = (v: number, out: number) => (Math.floor(v / VIEW_MARGIN) + out) * VIEW_MARGIN
+  return [snap(bounds.getWest(), -1), snap(bounds.getSouth(), -1), snap(bounds.getEast(), 2), snap(bounds.getNorth(), 2)].map((v) => v.toFixed(2)).join(',')
+}
+
+/**
+ * The vehicles within a viewBox, and the selected one wherever it is: deck.gl works out every
+ * vehicle's place every frame, two thousand across the Baltic, mostly far off screen.
+ */
+const nearView = memoLast((data: TransitVehicle[], box: string, selectedId: string | null) => {
+  if (!box) return data
+  const [w, s, e, n] = box.split(',').map(Number)
+  return data.filter((vehicle) => vehicle.id === selectedId || (vehicle.lon >= w && vehicle.lon <= e && vehicle.lat >= s && vehicle.lat <= n))
+})
 
 function describe(entity: Entity, now: number): InspectorModel {
   const vehicle = entity as TransitVehicle
@@ -234,13 +264,13 @@ export const transitLayer: LayerDef = {
   },
 
   build({ now, zoom, pitch, selectedId, hoveredId, fontsReady }) {
-    const { hiddenModes } = useLayers.getState()
+    const { hiddenModes, modeRegion } = useLayers.getState()
     // Tilted close in, the vehicles stand in 3D (map/vehicles3d.ts): their flat icons are left out.
     // Further out, each is its pin (layers/pins.ts) instead.
     const flat = zoom >= PIN_ZOOM && !vehiclesIn3d(zoom, pitch)
-    const shown = shownVehicles(getEntities('transit') as TransitVehicle[], hiddenModes, selectedId)
+    const shown = shownVehicles(getEntities('transit') as TransitVehicle[], hiddenModes, modeRegion, selectedId)
     // Seen a country at a time, a town's buses are a smudge over its name: only the picked one is drawn.
-    const data = zoom < CITY_ZOOM ? shown.filter((vehicle) => vehicle.id === selectedId) : shown
+    const data = zoom < CITY_ZOOM ? shown.filter((vehicle) => vehicle.id === selectedId) : nearView(shown, viewBox(), selectedId)
     const { canvas, mapping } = getIconAtlas()
     const iconAtlas = canvas as unknown as string
     const iconPx = transitIconPx(zoom)

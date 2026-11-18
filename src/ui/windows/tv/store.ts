@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { TvCountry } from '../../../../shared/media/tv'
 import { useWindows } from '../../../state/windows'
 
 interface TvState {
@@ -10,9 +11,14 @@ interface TvState {
    * waits for a click: a channel brought back from last time would start a third party's player unasked.
    */
   plays: number
+  /** The countries whose channels the list shows; all four is no filter (src/lib/countries.ts). */
+  countries: readonly TvCountry[]
+  setCountries(countries: readonly TvCountry[]): void
   /** Puts a channel in the player and starts it. Asking for the one already there starts it afresh. */
   watch(id: string): void
 }
+
+export const TV_COUNTRIES: readonly TvCountry[] = ['LV', 'LT', 'EE', 'INT']
 
 /** What the Live TV window is showing. */
 export const useTv = create<TvState>()(
@@ -20,9 +26,11 @@ export const useTv = create<TvState>()(
     (set) => ({
       channelId: null,
       plays: 0,
+      countries: TV_COUNTRIES,
+      setCountries: (countries) => set({ countries }),
       watch: (id) => set((state) => ({ channelId: id, plays: state.plays + 1 })),
     }),
-    { name: 'pwh-tv', version: 1, partialize: ({ channelId }) => ({ channelId }) },
+    { name: 'pwh-tv', version: 1, partialize: ({ channelId, countries }) => ({ channelId, countries }) },
   ),
 )
 

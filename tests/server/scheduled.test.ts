@@ -65,4 +65,11 @@ describe('live vehicles that report no route', () => {
     expect(further.props.route).toBeNull()
     expect(far.props.route).toBeNull()
   })
+
+  it('never names a tram after a bus, nor turns it into one', () => {
+    const [planned] = scheduledVehicles(index, tartu, at('10:02:30'))
+    const tram = { id: 't', kind: 'transit', lon: planned.lon, lat: 58.38, ts: 0, flags: 0, props: { network: 'Tartu', mode: 'tram', route: null, vehicle: 't' } } as Parameters<typeof nameFromTimetable>[0][number]
+    expect(nameFromTimetable([tram], [planned])).toBe(0)
+    expect(tram.props).toMatchObject({ mode: 'tram', route: null })
+  })
 })

@@ -1,3 +1,4 @@
+import type { Train } from '../../shared/adapters/trains'
 import type { TransitMode, TransitNetwork, TransitVehicle } from '../../shared/adapters/transit'
 import type { GtfsIndex, GtfsTrip } from './gtfs'
 import { alongOf, balticDay, pathAlong } from './match'
@@ -34,7 +35,8 @@ export const SCHEDULED_NETWORKS: readonly (TransitNetwork & { url: string })[] =
   { id: 'elektrenai', name: 'Elektrėnai', url: 'https://visimarsrutai.lt/gtfs/Elektrenu.zip' },
 ]
 
-function modeOf(type: number): TransitMode {
+function modeOf({ type, minibus }: GtfsIndex['routes'][number]): TransitMode {
+  if (minibus) return 'minibus'
   if (type === 0 || type === 900) return 'tram'
   if (type === 11 || type === 800) return 'trolleybus'
   return 'bus'
@@ -135,7 +137,7 @@ export function scheduledVehicles(index: GtfsIndex, network: TransitNetwork, now
         ...(name && { label: name }),
         props: {
           network: network.name,
-          mode: modeOf(route.type),
+          mode: modeOf(route),
           route: name,
           vehicle: null,
           trip: trip.id,
@@ -151,20 +153,69 @@ export function scheduledVehicles(index: GtfsIndex, network: TransitNetwork, now
   return out
 }
 
+/** Closer than this to a train reporting live, a timetable's train is that one (LTG Link's Vilnius–Rīga in Latvia, on Vivi's map). */
+const LIVE_TRAIN_M = 3000
+/** South of this a train is in Poland (LTG Link's to Warsaw): not on a Baltic map. */
+const SOUTH_LAT = 53.85
+
+/**
+ * Trains of an operator that publishes no positions (LTG Link), where its timetable says each is now,
+ * as scheduledVehicles places buses: each named by its train number, from its first stop to its last,
+ * and marked as not GPS. One within LIVE_TRAIN_M of a train in `live` is left to that one.
+ */
+export function scheduledTrains(index: GtfsIndex, operator: 'ltg', now: number, live: readonly { lon: number; lat: number }[], stepMs = 4000): Train[] {
+  const out: Train[] = []
+  for (const vehicle of scheduledVehicles(index, { id: operator, name: operator }, now, stepMs)) {
+    if (vehicle.lat < SOUTH_LAT || live.some((train) => metres(train.lon, train.lat, vehicle.lon, vehicle.lat) < LIVE_TRAIN_M)) continue
+    const trip = index.trips[index.tripById.get(vehicle.props.trip!) ?? -1]
+    const [first, last] = trip ? [index.stops[trip.stops[0]]?.name, index.stops[trip.stops.at(-1)!]?.name] : []
+    const number = vehicle.props.route ?? operator.toUpperCase()
+    out.push({
+      id: `train:${operator}${vehicle.id.slice(vehicle.id.lastIndexOf(':') + 1)}`,
+      kind: 'train',
+      lon: vehicle.lon,
+      lat: vehicle.lat,
+      trk: vehicle.trk,
+      spd: vehicle.spd,
+      label: number,
+      ts: now,
+      flags: 0,
+      props: {
+        number,
+        route: first && last ? `${first} – ${last}` : null,
+        nextStop: null,
+        nextStopTime: null,
+        departure: null,
+        arrival: null,
+        gps: false,
+        stopped: (vehicle.spd ?? 0) === 0,
+        traction: null,
+        operator,
+        ...(last && { destination: last }),
+        ...(vehicle.props.trip && { trip: vehicle.props.trip }),
+        ...(vehicle.props.path && { path: vehicle.props.path }),
+      },
+    })
+  }
+  return out
+}
+
 /** Further than this from every trip the timetable has out, a live vehicle is not taken for any. */
 const NAMED_WITHIN_M = 400
 
 /**
- * Live vehicles that report no route, named after the timetable's: each takes the route, trip and
- * kind of the vehicle the timetable has nearest it, nearest pairs first, each timetable vehicle
- * once. One with none near keeps no route. Returns how many were named.
+ * Live vehicles that report no route, named after the timetable's: each takes the route and trip
+ * of the vehicle of its own kind the timetable has nearest it, nearest pairs first, each timetable
+ * vehicle once. A bus is never named after a tram, nor turned into one: drawn as the tram it was
+ * paired with, a Daugavpils bus showed as a long three-part tram. One with none near keeps no route.
+ * Returns how many were named.
  */
 export function nameFromTimetable(live: TransitVehicle[], timetabled: readonly TransitVehicle[]): number {
   const pairs: [number, number, number][] = []
   live.forEach((vehicle, i) =>
     timetabled.forEach((planned, j) => {
       const d = metres(vehicle.lon, vehicle.lat, planned.lon, planned.lat)
-      if (d <= NAMED_WITHIN_M) pairs.push([d, i, j])
+      if (d <= NAMED_WITHIN_M && planned.props.mode === vehicle.props.mode) pairs.push([d, i, j])
     }),
   )
   pairs.sort((a, b) => a[0] - b[0])
@@ -173,8 +224,8 @@ export function nameFromTimetable(live: TransitVehicle[], timetabled: readonly T
     if (livePaired.has(i) || plannedPaired.has(j)) continue
     livePaired.add(i)
     plannedPaired.add(j)
-    const { route, mode, trip } = timetabled[j].props
-    Object.assign(live[i].props, { route, mode, ...(trip && { trip }) })
+    const { route, trip } = timetabled[j].props
+    Object.assign(live[i].props, { route, ...(trip && { trip }) })
     live[i].label = route ?? undefined
   }
   return livePaired.size

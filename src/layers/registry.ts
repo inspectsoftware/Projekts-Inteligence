@@ -3,6 +3,7 @@ import type { FeedId } from '../../shared/feeds'
 import { aircraftLayer } from './aircraft'
 import { camsLayer } from './cams'
 import { conflictsLayer, dangerLayer } from './danger'
+import { dealsLayer } from './deals'
 import { quakesLayer } from './quakes'
 import { ferriesLayer } from './ferries'
 import { firesLayer } from './fires'
@@ -48,6 +49,7 @@ export const LAYERS: readonly LayerDef[] = [
   seaWarningsLayer,
   rigaTransitLayer,
   landmarksLayer,
+  dealsLayer,
   transitLayer,
   trainsLayer,
   satellitesLayer,

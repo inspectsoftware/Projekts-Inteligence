@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react'
 import { AOI_BBOX, inBBox } from '../../shared/region'
 import { t } from '../i18n'
 import { setBorder } from '../runtime/border'
+import { useSelection } from '../state/selection'
 import { currentMapTheme, useRecent, useTheme, useUi } from '../state/ui'
 import { whatIsHere } from '../runtime/place'
 import { finishBoot } from '../ui/boot'
@@ -13,7 +14,10 @@ import { applyBaseMode, applyZoomCeiling, rasterId } from './baseMode'
 import { ORTHO_LITHUANIA, clampZoom, recentEnd, zoomCeiling } from './basemaps'
 import { INTRO_START, runIntro } from './camera'
 import { CITY_LAYER, addCity, setCityOpacity, setCityPhoto, setCityTheme } from './city/layer'
+import { addBridges, setBridgesTheme } from './bridges'
+import { addRailways, setRailwaysTheme } from './railways'
 import { addFurniture, setFurnitureTheme } from './furniture'
+import { addPower, setPowerTheme } from './power'
 import { addVehicles3d, setVehicles3dTheme } from './vehicles3d'
 import { addOsmTrees, setOsmTreesTheme } from './osmTrees'
 import { addStreets, setStreetsOverPhoto, setStreetsTheme } from './streets'
@@ -23,6 +27,9 @@ import { PATIENT_SCHEME, loadPatientTile } from './patientTiles'
 import { applyRelief } from './relief'
 import { prewarmFeeds, startScene } from './scene'
 import { addSpotlight } from './spotlight'
+import { addGlow } from './glow'
+import { addStars } from './stars'
+import { addDayNight, hideLabelsFarOut, keepGlobeFarOut, projectionAt, fitGlobeToBase, setDayNightTheme, spinGlobe } from './dayNight'
 import { Protocol } from 'pmtiles'
 import { addOwnTiles, applyMapTheme, buildStyle, ownTilesUrl } from './style'
 import { WORLD_SCHEME, loadWorldOrthoTile } from './worldOrtho'
@@ -45,6 +52,8 @@ const DRAWN_MAX_PITCH = 60
 
 export function MapView() {
   const containerRef = useRef<HTMLDivElement>(null)
+  const starsRef = useRef<HTMLDivElement>(null)
+  const glowRef = useRef<HTMLDivElement>(null)
   const vision = useUi((s) => s.vision)
   const base = useUi((s) => s.base)
   const relief = useUi((s) => s.relief)
@@ -58,6 +67,7 @@ export function MapView() {
   useEffect(() => {
     if (!map) return
     applyBaseMode(map, base, base === 'recent' ? recentEnd(new Date(), back) : new Date())
+    fitGlobeToBase(map, base)
     // Walking holds its own, deeper limit, and puts the base's back when it ends.
     if (useWalk.getState().walking) return
     return applyZoomCeiling(map, zoomCeiling(base))
@@ -89,7 +99,11 @@ export function MapView() {
     setFurnitureTheme(base === 'dark' ? theme : 'dark')
     setVehicles3dTheme(base === 'dark' ? theme : 'dark')
     setOsmTreesTheme(base === 'dark' ? theme : 'dark')
+    setBridgesTheme(base === 'dark' ? theme : 'dark')
+    setRailwaysTheme(base === 'dark' ? theme : 'dark')
+    setPowerTheme(base === 'dark' ? theme : 'dark')
     setStreetsTheme(base === 'dark' ? theme : 'dark')
+    setDayNightTheme(base === 'dark' ? theme : 'dark')
     // The streets lane by lane, over the photos only close in and see-through (map/streets.ts).
     setStreetsOverPhoto(base !== 'dark')
   }, [map, base, back, relief, theme])
@@ -100,12 +114,14 @@ export function MapView() {
     // The base the visitor left on decides how deep the map may open; a link from deeper is pulled back.
     const startBase = useUi.getState().base
     let created: MapLibreMap
+    const startZoom = clampZoom(urlView?.zoom ?? INTRO_START.zoom, startBase)
     try {
       created = new MapLibreMap({
         container: containerRef.current!,
-        style: buildStyle(),
+        // A globe far out from the first frame (map/dayNight.ts).
+        style: { ...buildStyle(), projection: { type: projectionAt(startZoom) } },
         center: urlView?.center ?? INTRO_START.center,
-        zoom: clampZoom(urlView?.zoom ?? INTRO_START.zoom, startBase),
+        zoom: startZoom,
         bearing: urlView?.bearing ?? 0,
         pitch: urlView?.pitch ?? 0,
         minZoom: 1.5,
@@ -131,6 +147,8 @@ export function MapView() {
 
     let cancelled = false
     let stopScene: (() => void) | undefined
+    let stopDayNight: (() => void) | undefined
+    let stopGlobe: (() => void) | undefined
     // Both on their way while the style and the first tiles load, rather than after.
     const releaseWarm = prewarmFeeds()
     // The three Baltic states together, lit against the rest of the map (spotlight.ts).
@@ -176,6 +194,16 @@ export function MapView() {
           console.error('[map] border overlay failed to load:', err)
         }
         if (cancelled) return
+        // Far out, the globe with the night side in shadow, under the labels.
+        // On the globe, borders without names, turning slowly while left alone.
+        const stops = [keepGlobeFarOut(created), hideLabelsFarOut(created), spinGlobe(created, () => useSelection.getState().followId !== null)]
+        // The stars in the space round the globe.
+        if (starsRef.current) stops.push(addStars(created, starsRef.current))
+        // The air round it: a thin blue rim along the Earth's edge.
+        if (glowRef.current) stops.push(addGlow(created, glowRef.current))
+        stopGlobe = () => stops.forEach((stop) => stop())
+        // Under the borders too, so they show on the night side.
+        stopDayNight = addDayNight(created, created.getLayer('boundary-country') ? 'boundary-country' : created.getStyle().layers.find((layer) => layer.type === 'symbol')?.id, 'road-path')
         // Before the map is published: the base and relief effects reach the city by its layer id.
         addCity(created, 'label-housenumber')
         // Buses, trams and trains standing in 3D close in, in the city's depth.
@@ -188,11 +216,20 @@ export function MapView() {
           setStreetsTheme(useUi.getState().base === 'dark' ? currentMapTheme() : 'dark')
           addStreets(created, 'own-rail')
           setStreetsOverPhoto(useUi.getState().base !== 'dark')
+          // The bridges under the streets' decks, in 3D: after the flat paint, before what stands on them (map/bridges.ts).
+          addBridges(created, 'label-housenumber')
+          setBridgesTheme(useUi.getState().base === 'dark' ? currentMapTheme() : 'dark')
+          // The railways' track in 3D on the ground and the bridges' decks (map/railways.ts).
+          addRailways(created, 'label-housenumber')
+          setRailwaysTheme(useUi.getState().base === 'dark' ? currentMapTheme() : 'dark')
           // Traffic lights and stops standing in 3D, read from the same tiles.
           addFurniture(created, 'label-housenumber')
           // OpenStreetMap's trees where the city's own survey does not reach.
           addOsmTrees(created, 'label-housenumber')
           setOsmTreesTheme(useUi.getState().base === 'dark' ? currentMapTheme() : 'dark')
+          // Pylons, poles and the wires between them (map/power.ts).
+          addPower(created, 'label-housenumber')
+          setPowerTheme(useUi.getState().base === 'dark' ? currentMapTheme() : 'dark')
           setFurnitureTheme(useUi.getState().base === 'dark' ? currentMapTheme() : 'dark')
           applyBaseMode(created, useUi.getState().base)
         })
@@ -220,6 +257,8 @@ export function MapView() {
       window.removeEventListener('hashchange', followLink)
       container.removeEventListener('webglcontextlost', onContextLost, true)
       stopScene?.()
+      stopDayNight?.()
+      stopGlobe?.()
       setMap(null)
       // Removing the map does not remove its custom layers: the city's workers would outlive it.
       if (created.getLayer(CITY_LAYER)) created.removeLayer(CITY_LAYER)
@@ -229,7 +268,9 @@ export function MapView() {
 
   return (
     <div className="map-stage" data-vision={vision}>
+      <div ref={starsRef} className="map-stars" aria-hidden="true" />
       <div ref={containerRef} className="map-canvas" />
+      <div ref={glowRef} className="map-glow" aria-hidden="true" />
       <div className="fx fx-noise" aria-hidden="true" />
       <div className="fx fx-scanlines" aria-hidden="true" />
       <div className="fx fx-vignette" aria-hidden="true" />

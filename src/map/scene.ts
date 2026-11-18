@@ -1,9 +1,11 @@
 import { MapLibreOverlay } from '@deck.gl/maplibre'
 import type { Map as MapLibreMap } from 'maplibre-gl'
+import { placeKey } from '../../shared/community'
 import type { Entity } from '../../shared/entity'
-import { lang } from '../i18n'
+import { lang, t } from '../i18n'
 import { LAYERS } from '../layers/registry'
 import type { LayerContext, StaticSelection } from '../layers/types'
+import { formatLat, formatLon } from '../lib/coords'
 import { startAlerts } from '../runtime/alertRunner'
 import { fetchFeedList } from '../runtime/api'
 import { serverNow } from '../runtime/clock'
@@ -21,6 +23,11 @@ import { positionAt } from './motion'
 import { PLACE_LABEL_LEVEL } from './style'
 
 const LABEL_FONT_PROBE = '500 11px "JetBrains Mono Variable"'
+
+/** The names of shops, cafés and the like that the basemap draws (map/ownStyle.ts, map/style.ts). Named here only: those files belong to the basemap. */
+const POI_LAYERS = ['own-label-poi', 'label-poi']
+/** Kinds outside OpenStreetMap's "shop" that sell things too, where a deal can be added. */
+const SELLS = new Set(['marketplace', 'pharmacy', 'fuel'])
 
 /** Redraw rate for moving objects. At country scale a jet covers less than a pixel per second. */
 function tickIntervalMs(zoom: number): number {
@@ -68,6 +75,9 @@ export function startScene(map: MapLibreMap): () => void {
       // Nothing live under the cursor: maybe a fixed feature drawn by the map itself.
       const feature = pickStatic(info.x, info.y)
       if (feature) return useSelection.getState().selectFeature(feature)
+      // Or a shop, a café or another place the basemap names close in.
+      const poi = pickPoi(info.x, info.y)
+      if (poi) return useSelection.getState().selectFeature(poi)
       // Or the name of a place, which is looked up.
       const label = pickLabel(info.x, info.y)
       if (label) return whatIsHere(map, label.lon, label.lat, label.level, label.name)
@@ -80,7 +90,7 @@ export function startScene(map: MapLibreMap): () => void {
     onHover: (info) => {
       const id = (info.object as Entity | undefined)?.id ?? null
       useSelection.getState().hover(id)
-      map.getCanvas().style.cursor = id || pickStatic(info.x, info.y) || pickLabel(info.x, info.y) ? 'pointer' : ''
+      map.getCanvas().style.cursor = id || pickStatic(info.x, info.y) || pickPoi(info.x, info.y) || pickLabel(info.x, info.y) ? 'pointer' : ''
     },
   })
   map.addControl(overlay)
@@ -104,6 +114,37 @@ export function startScene(map: MapLibreMap): () => void {
     // Points report their own position; for lines, where the user clicked is the useful answer.
     const [lon, la] = hit.geometry.type === 'Point' ? (hit.geometry.coordinates as [number, number]) : [lng, lat]
     return owner?.native?.pick?.(hit.properties ?? {}, lon, la) ?? null
+  }
+
+  /** A shop, café or other named place of the basemap at this screen position, as a card that deals can be added to. */
+  function pickPoi(x: number, y: number): StaticSelection | null {
+    const layers = POI_LAYERS.filter((id) => map.getLayer(id))
+    if (layers.length === 0) return null
+    const [hit] = map.queryRenderedFeatures(
+      [
+        [x - 3, y - 3],
+        [x + 3, y + 3],
+      ],
+      { layers },
+    )
+    const properties = (hit?.properties ?? {}) as Record<string, string | undefined>
+    if (!hit || hit.geometry.type !== 'Point' || !properties.name) return null
+    const [lon, lat] = hit.geometry.coordinates as [number, number]
+    const name = properties.name
+    const kind = properties.subclass ?? properties.class ?? ''
+    return {
+      lon,
+      lat,
+      model: {
+        // OpenStreetMap's own word for it, as a place card says "village": "supermarket", "cafe".
+        kicker: kind.replaceAll('_', ' ') || t('Place'),
+        title: name,
+        badges: [],
+        rows: [{ label: t('Position'), value: `${formatLat(lat)}  ${formatLon(lon)}` }],
+        links: [],
+        place: { key: placeKey({ name, lon, lat }), name, lon, lat, kind, shop: properties.class === 'shop' || SELLS.has(kind) },
+      },
+    }
   }
 
   /** The place name drawn at this screen position, with where its place is and the scale to look it up at. */

@@ -4,6 +4,11 @@ export type RadioBy = (typeof RADIO_BY)[number]
 
 export const isRadioBy = (value: unknown): value is RadioBy => (RADIO_BY as readonly unknown[]).includes(value)
 
+/** The country whose stations fill the window before anything is typed: the reader's own Baltic country, Latvia otherwise. */
+export function homeCountry(lang: string): string {
+  return lang === 'lt' ? 'Lithuania' : lang === 'et' ? 'Estonia' : 'Latvia'
+}
+
 export interface RadioStation {
   id: string
   name: string

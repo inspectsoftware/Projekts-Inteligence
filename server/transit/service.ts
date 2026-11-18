@@ -41,6 +41,12 @@ export const TIMETABLES: Readonly<Record<string, string>> = {
   jonava: 'https://visimarsrutai.lt/gtfs/JonavosR.zip',
   plunge: 'https://visimarsrutai.lt/gtfs/PlungesR.zip',
   telsiai: 'https://visimarsrutai.lt/gtfs/TelsiuR.zip',
+  'kaunas-district': 'https://visimarsrutai.lt/gtfs/KaunoR.zip',
+  birstonas: 'https://visimarsrutai.lt/gtfs/BirstonoSav.zip',
+  bbus: 'https://www.stops.lt/LVA/lva/gtfs.zip',
+  // Lithuania's trains, LTG Link's timetable as Transitous builds it (its lines and stops from OpenStreetMap):
+  // LTG Link publishes no live positions, so they are shown where this says (feeds/trains.ts).
+  ltg: 'https://jbb.ghsq.de/gtfs/lt-ltglink.gtfs.zip',
   // The towns shown by their timetable alone (scheduled.ts).
   ...Object.fromEntries(SCHEDULED_NETWORKS.map((network) => [network.id, network.url])),
 }
@@ -110,7 +116,8 @@ export function createTripService(fetchImpl?: FetchLike, now: () => number = Dat
         ready.set(url, read)
         // Then its lines go onto the real streets, in the background (streets.ts).
         // streets.ts keeps its own turns: one Overpass request and one town's matching at a time.
-        if (options.streets) {
+        // LTG Link's lines are OpenStreetMap's tracks already, and run on to Warsaw: no Overpass for those.
+        if (options.streets && network !== 'ltg') {
           putOnStreets(network, read, join(dir, '..', 'streets')).catch((err) =>
             console.warn(`[pwh] streets: ${network} left on the operator's lines:`, err instanceof Error ? err.message : err),
           )

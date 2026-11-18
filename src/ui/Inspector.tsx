@@ -7,7 +7,10 @@ import { useMap } from '../map/instance'
 import { positionAt } from '../map/motion'
 import { serverNow } from '../runtime/clock'
 import { useEntity } from '../runtime/entityStore'
+import { useDeals } from '../state/deals'
 import { useSelection } from '../state/selection'
+import { useWindows } from '../state/windows'
+import { PlaceCommunity } from './PlaceCommunity'
 import { TripTimeline } from './TripTimeline'
 
 const BADGE: Record<Tone, string> = {
@@ -99,6 +102,8 @@ export function Inspector() {
         </dl>
         {/* A bus, tram or train: its trip, stop by stop, under what is known about the vehicle itself. */}
         {entity && (entity.kind === 'transit' || entity.kind === 'train') && <TripTimeline id={entity.id} />}
+        {/* A shop or another place visitors add to: what they have added. */}
+        {model.place && <PlaceCommunity key={model.place.key} place={model.place} />}
       </div>
 
       <footer className="grid shrink-0 gap-2 border-t border-line p-3">
@@ -128,6 +133,19 @@ export function Inspector() {
             </button>
           )}
         </div>
+        {model.place?.shop && (
+          <button
+            type="button"
+            onClick={() => {
+              const { key, name, lon, lat } = model.place!
+              useDeals.getState().startDraft({ shop: name, lon, lat, place: key, placeName: name })
+              useWindows.getState().open('deals')
+            }}
+            className="border border-line bg-ink-850 py-1.5 text-[10px] tracking-[0.16em] text-fg-dim uppercase transition-colors hover:bg-ink-700 hover:text-accent"
+          >
+            {t('Add a deal here')}
+          </button>
+        )}
         {model.actions?.map((action) => (
           <button
             key={action.label}

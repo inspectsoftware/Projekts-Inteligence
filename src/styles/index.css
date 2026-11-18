@@ -83,6 +83,23 @@ body {
   background: var(--color-ink-950);
 }
 
+/* The stars behind the map, seen in the space round the globe (map/stars.ts). */
+.map-stage > .map-stars {
+  position: absolute;
+  /* A tile larger every way, so sliding it by up to a tile never shows its edge. */
+  inset: -512px;
+  background-color: #03050a;
+  background-repeat: repeat;
+  will-change: transform;
+}
+
+/* The air round the globe, over its edge (map/glow.ts); the pointer goes through to the map. */
+.map-stage > .map-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 /* MapLibre's stylesheet makes its container position: relative, so size it explicitly. */
 .map-stage > .map-canvas {
   position: absolute;
@@ -100,15 +117,15 @@ body {
  * Vision modes. Plain CSS filters over the whole map (basemap and data alike),
  * so they cost nothing to switch and never touch the chrome around the map.
  */
-.map-stage[data-vision='nvg'] .map-canvas {
+.map-stage[data-vision='nvg'] :is(.map-canvas, .map-stars, .map-glow) {
   filter: grayscale(1) brightness(1.5) contrast(1.2) sepia(1) hue-rotate(62deg) saturate(3.4);
 }
 
-.map-stage[data-vision='flir'] .map-canvas {
+.map-stage[data-vision='flir'] :is(.map-canvas, .map-stars, .map-glow) {
   filter: grayscale(1) brightness(1.75) contrast(1.45) blur(0.3px);
 }
 
-.map-stage[data-vision='crt'] .map-canvas {
+.map-stage[data-vision='crt'] :is(.map-canvas, .map-stars, .map-glow) {
   filter: saturate(1.4) contrast(1.12) brightness(1.1);
 }
 
@@ -213,6 +230,56 @@ body {
   animation: window-guide-out 0.45s ease-out forwards;
 }
 
+/* ---- Side menu (ui/SideMenu.tsx) ----------------------------------------- */
+
+/* A category's colour from its hue alone: one lightness on the dark panels, a deeper one on the light. */
+.menu-cat {
+  --cat: oklch(0.76 var(--chroma, 0.13) var(--hue));
+}
+
+:root[data-theme='light'] .menu-cat {
+  --cat: oklch(0.52 var(--chroma, 0.15) var(--hue));
+}
+
+.cat-tile {
+  color: var(--cat);
+  background: color-mix(in oklab, var(--cat) 16%, transparent);
+}
+
+.cat-dot {
+  background: var(--cat);
+}
+
+/* A window that is on screen keeps its row faintly in its colour. */
+.cat-row[aria-pressed='true'],
+.cat-row[aria-checked='true'] {
+  background: color-mix(in oklab, var(--cat) 9%, transparent);
+}
+
+/* A folding group (ui/LayerTree.tsx): the height slides between none and its own, quickly. */
+.fold-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fold-body[data-folded] {
+  grid-template-rows: 0fr;
+}
+
+.fold-chevron {
+  transition: rotate 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.side-menu {
+  transition: translate 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* What stands at the bottom left moves out with the menu, at the menu's pace. */
+.side-follow {
+  transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* The owner's name in the chat: the whole spectrum, sliding through the letters. */
 .chromatic {
   background: linear-gradient(90deg, #ff4d6d, #ffb703, #9ef01a, #00d4ff, #9d4edd, #ff4d6d) 0 0 / 200% 100%;
@@ -248,7 +315,11 @@ body {
     animation: none;
   }
 
-  .window {
+  .window,
+  .side-menu,
+  .side-follow,
+  .fold-body,
+  .fold-chevron {
     transition: none;
   }
 
