@@ -538,6 +538,7 @@ const SKY: Record<MapTheme, SkySpecification> = {
     'sky-horizon-blend': 0.6,
     'horizon-fog-blend': 0.7,
     'fog-ground-blend': 0.6,
+    // MapLibre's air hazes the whole face of the globe; ours is a rim along its edge only (map/glow.ts).
     'atmosphere-blend': 0,
   },
   light: {
@@ -547,6 +548,7 @@ const SKY: Record<MapTheme, SkySpecification> = {
     'sky-horizon-blend': 0.6,
     'horizon-fog-blend': 0.7,
     'fog-ground-blend': 0.6,
+    // MapLibre's air hazes the whole face of the globe; ours is a rim along its edge only (map/glow.ts).
     'atmosphere-blend': 0,
   },
 }

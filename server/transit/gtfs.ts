@@ -79,7 +79,8 @@ export interface GtfsTrip {
 
 export interface GtfsIndex {
   stops: { name: string; lon: number; lat: number }[]
-  routes: { short: string; long: string; type: number }[]
+  /** minibus: the operator calls it one (route id or page, as stops.lt does for Klaipėda's M6 and Šiauliai's P1). */
+  routes: { short: string; long: string; type: number; minibus?: boolean }[]
   /** Weekdays it runs (Monday first, "1111100"), between two dates (yyyymmdd), with dates added and taken away. */
   services: { days: string; from: number; to: number; added: Set<number>; removed: Set<number> }[]
   trips: GtfsTrip[]
@@ -93,6 +94,8 @@ export interface GtfsIndex {
   signals?: number[][]
   /** Whether any of its routes is a trolleybus's (match.ts modeIn), worked out once. */
   hasTrolleybuses?: boolean
+  /** Route short names, lower case, that only minibuses run (match.ts modeIn), worked out once. */
+  minibusRoutes?: Set<string>
 }
 
 /** Reads a GTFS archive into what matching vehicles to trips and drawing them needs, and no more. */
@@ -108,9 +111,12 @@ export function indexGtfs(files: Map<string, string>): GtfsIndex {
   const routeIndex = new Map<string, number>()
   eachRow(files.get('routes.txt'), (row, col) => {
     routeIndex.set(row[col('route_id')], routes.length)
-    const short = row[col('route_short_name')] ?? ''
+    // BBus's timetable marks Palanga's routes by operator ("3_VLP"); its live file says "3" (adapters/transit.ts).
+    const short = (row[col('route_short_name')] ?? '').replace(/_VLP$/, '')
     const long = row[col('route_long_name')] ?? ''
-    routes.push({ short, long, type: Number(row[col('route_type')]) })
+    // GTFS has no minibus route type: stops.lt says so in the route's id or its page ("…#minibus").
+    const minibus = /minibus/i.test(row[col('route_id')] ?? '') || /minibus/i.test(row[col('route_url')] ?? '')
+    routes.push({ short, long, type: Number(row[col('route_type')]), ...(minibus && { minibus }) })
   })
 
   const services: GtfsIndex['services'] = []

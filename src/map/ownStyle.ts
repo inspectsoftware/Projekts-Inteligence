@@ -16,6 +16,9 @@ export const OWN_TILES_PATH = '/tiles/baltic.pmtiles'
 export const IN_BALTIC: ExpressionSpecification = ['within', BALTIC_OUTLINE as unknown as GeoJSON.MultiPolygon] as unknown as ExpressionSpecification
 export const OUTSIDE_BALTIC: ExpressionSpecification = ['!', IN_BALTIC]
 
+/** Close in, the railways' flat lines fade out as their track comes in, in 3D (map/railways.ts); in a tunnel, where none is built, the line stays. */
+const RAIL_LINE_FADE: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 15.75, 1, 16.25, ['case', ['to-boolean', ['get', 'tunnel']], 1, 0]]
+
 /** The base map's colours this needs (map/style.ts Palette). */
 export interface OwnPalette {
   wood: string
@@ -272,7 +275,7 @@ export function ownLayers(C: OwnPalette): { ground: LayerSpecification[]; roads:
       ...src,
       'source-layer': 'rail',
       filter: cls('rail', 'narrow_gauge'),
-      paint: { 'line-color': C.rail, 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 0.5, 12, 1.1, 16, 2.6], 'line-dasharray': [4, 2] },
+      paint: { 'line-color': C.rail, 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 0.5, 12, 1.1, 16, 2.6], 'line-dasharray': [4, 2], 'line-opacity': RAIL_LINE_FADE },
     },
     {
       id: 'own-rail-transit',
@@ -281,7 +284,7 @@ export function ownLayers(C: OwnPalette): { ground: LayerSpecification[]; roads:
       'source-layer': 'rail',
       minzoom: 13,
       filter: cls('light_rail', 'subway'),
-      paint: { 'line-color': C.rail, 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 0.5, 17, 2] },
+      paint: { 'line-color': C.rail, 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 0.5, 17, 2], 'line-opacity': RAIL_LINE_FADE },
     },
     {
       id: 'own-rail-tram',
@@ -290,21 +293,22 @@ export function ownLayers(C: OwnPalette): { ground: LayerSpecification[]; roads:
       'source-layer': 'rail',
       minzoom: 13,
       filter: cls('tram'),
-      paint: { 'line-color': C.tram, 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 0.8, 17, 2.2], 'line-dasharray': [3, 2] },
+      paint: { 'line-color': C.tram, 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 0.8, 17, 2.2], 'line-dasharray': [3, 2], 'line-opacity': RAIL_LINE_FADE },
     },
   ]
 
   // Not drawn: the map keeps only the parts of a tile some layer of its style uses, and the traffic
   // lights and stops are drawn standing up by map/furniture.ts, which reads them from the tiles.
-  const kept = (sourceLayer: string): LayerSpecification => ({
+  const kept = (sourceLayer: string, minzoom = 15.5): LayerSpecification => ({
     id: `own-keep-${sourceLayer}`,
     type: 'circle',
     ...src,
     'source-layer': sourceLayer,
-    minzoom: 15.5,
+    minzoom,
     paint: { 'circle-radius': 1, 'circle-opacity': 0 },
   })
-  roads.push(kept('traffic_signal'), kept('stop'), kept('tree'))
+  // Power a little before it is drawn (map/power.ts, from z15), so its wires are in hand by then.
+  roads.push(kept('traffic_signal'), kept('stop'), kept('tree'), kept('power', 14.5))
 
   const labels: LayerSpecification[] = [
     {

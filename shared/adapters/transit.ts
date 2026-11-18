@@ -73,8 +73,22 @@ export function normaliseGpsTxt(
 ): TransitVehicle[] {
   const out: TransitVehicle[] = []
   const ordinals = new Map<string, number>()
+  const keys = new Set<string>()
+  const lines = text.split(/\r?\n/)
+  // Only some feeds identify the vehicle (Panevėžys a column later, the one before it left empty).
+  const numberOf = (cells: string[]) => {
+    const number = cells[6]?.trim() || cells[7]?.trim() || ''
+    return /\d/.test(number) ? number : null
+  }
+  // Tauragė's numbers are not unique: two buses far apart, both "14". Every row under such a number
+  // gets its route too, so which of the two is "14" never hangs on the order of the rows.
+  const counts = new Map<string, number>()
+  for (const line of lines) {
+    const number = numberOf(line.split(','))?.replace(/[^\p{L}\p{N}]+/gu, '')
+    if (number) counts.set(number, (counts.get(number) ?? 0) + 1)
+  }
 
-  for (const [index, line] of text.split(/\r?\n/).entries()) {
+  for (const [index, line] of lines.entries()) {
     const cells = line.split(',')
     if (cells.length < 6) continue
     const mode = MODES[cells[0].trim()]
@@ -82,16 +96,20 @@ export function normaliseGpsTxt(
     const lat = Number(cells[3]) / 1e6
     if (!mode || !Number.isFinite(lon) || !Number.isFinite(lat) || !inRange(lon, lat)) continue
 
-    const route = cells[1].trim() || null
+    // BBus's file names some routes by their operator too ("3_VLP" Palanga's 3, "PNV_412" Panevėžys district's 412).
+    const route = cells[1].trim().replace(/^PNV_|_VLP$/, '') || null
     const speedKmh = Number(cells[4])
     const heading = Number(cells[5])
-    // Only some feeds identify the vehicle. Where they do not, "third bus on route 6" has to do:
-    // stable enough between two polls for the icon to keep its place.
-    const vehicle = /\d/.test(cells[6] ?? '') ? cells[6].trim() : null
+    // Where the feed does not identify the vehicle, "third bus on route 6" has to do: the rows change
+    // order, so the server tells which is which by where each was (server/transit/ordinals.ts).
+    const vehicle = numberOf(cells)
     const group = `${cells[0].trim()}-${route ?? 'x'}`
     const ordinal = (ordinals.get(group) ?? 0) + 1
     ordinals.set(group, ordinal)
-    const key = vehicle ? vehicle.replace(/[^\p{L}\p{N}]+/gu, '') : `${group}-${ordinal}`
+    let key = vehicle ? vehicle.replace(/[^\p{L}\p{N}]+/gu, '') : `${group}-${ordinal}`
+    if (vehicle && (counts.get(key) ?? 0) > 1) key = `${key}-${route ?? 'x'}`
+    while (keys.has(key)) key += '-2'
+    keys.add(key)
 
     out.push({
       id: `transit:${network.id}:${key}`,
@@ -187,15 +205,22 @@ export const AGGREGATED: Readonly<Record<string, TransitNetwork>> = {
   plungesr: { id: 'plunge', name: 'Plungė district' },
   telsiur: { id: 'telsiai', name: 'Telšiai district' },
   vilniausr: { id: 'vilnius-district', name: 'Vilnius district' },
-  alytausr: { id: 'alytus-district', name: 'Alytus district' },
+  // Not alytausr: the Alytus district's buses are in stops.lt's Druskininkai file too (its "100.244" is
+  // alytausr_244), live and a minute sooner; read from both, each bus was drawn twice, one trailing the other.
   varenosr: { id: 'varena', name: 'Varėna district' },
   lazdijur: { id: 'lazdijai', name: 'Lazdijai district' },
   ltsar: { id: 'lt-intercity', name: 'Lithuanian intercity buses' },
+  // Kaunas district's and Birštonas's, by VINTRA's GTFS-RT. Checked on 2026-11-18. ltsar gives most of
+  // them again under its own numbers (ltsar_2686 is kaunor-gtfsrt_944, both M-150): read from here only.
+  'kaunor-gtfsrt': { id: 'kaunas-district', name: 'Kaunas district' },
+  birstonosav: { id: 'birstonas', name: 'Birštonas' },
   // Live, but with no route: each takes the route of the timetable trip it is nearest (feeds/transit.ts).
   'daugavpils-otp': { id: 'daugavpils', name: 'Daugavpils' },
 }
 
 const CSV_MODES: Record<string, TransitMode> = { Bus: 'bus', Trol: 'trolleybus', Tram: 'tram' }
+/** The operators read from the list, by the start of their ids, which their route ids start with too ("kaunor-14_25437"). */
+const OPERATORS = new Set(Object.keys(AGGREGATED).map((prefix) => prefix.split('-')[0]))
 /** Older than this, a row is a vehicle that stopped reporting: left out. */
 const STALE_S = 5 * 60
 
@@ -227,7 +252,7 @@ export function normalisePieturasCsv(text: string, receivedAt: number): TransitV
   const [head = '', ...lines] = text.split(/\r?\n/)
   const columns = csvCells(head)
   const at = (name: string) => columns.indexOf(name)
-  const [ID, LAT, LON, BEARING, SPEED, TYPE, ROUTE, TRIP, TS, LABEL] = ['id', 'lat', 'lon', 'bearing', 'speed', 'type', 'route_short_name', 'trip_id', 'ts', 'label'].map(at)
+  const [ID, LAT, LON, BEARING, SPEED, TYPE, ROUTE, TRIP, TS, LABEL, ROUTE_ID] = ['id', 'lat', 'lon', 'bearing', 'speed', 'type', 'route_short_name', 'trip_id', 'ts', 'label', 'route_id'].map(at)
   if (ID < 0 || LAT < 0 || LON < 0) return []
   const out: TransitVehicle[] = []
   for (const line of lines) {
@@ -240,6 +265,9 @@ export function normalisePieturasCsv(text: string, receivedAt: number): TransitV
     const lon = Number(cells[LON])
     const lat = Number(cells[LAT])
     if (!network || !mode || !inRange(lon, lat)) continue
+    // A vehicle on another read operator's route is that operator's own, given twice: left to it.
+    const owner = cells[ROUTE_ID]?.split('-')[0]
+    if (owner && owner !== id.slice(0, cut).split('-')[0] && OPERATORS.has(owner)) continue
     const ts = Number(cells[TS]) * 1000
     if (!(ts > 0) || receivedAt - ts > STALE_S * 1000) continue
     const route = cells[ROUTE]?.trim() || null
@@ -261,5 +289,26 @@ export function normalisePieturasCsv(text: string, receivedAt: number): TransitV
       props: { network: network.name, mode, route, vehicle, ...(trip && { trip }) },
     })
   }
-  return out
+  // ltsar gives some of them with no route too (ltsar_2714 is kaunor-gtfsrt_954, M-157, their fixes up
+  // to 35 s and 350 m apart): a route-less intercity bus beside a district one going its way is that one.
+  const district = out.filter((vehicle) => DISTRICTS.has(vehicle.props.network))
+  return out.filter(
+    (vehicle) =>
+      vehicle.props.route || vehicle.props.network !== AGGREGATED.ltsar.name || !district.some((other) => distanceM(vehicle, other) < DISTRICT_TWIN_M && sameHeading(vehicle, other)),
+  )
+}
+
+/** The networks ltsar gives again (AGGREGATED), and how far apart its fix of one of their buses can be from theirs. */
+const DISTRICTS = new Set([AGGREGATED['kaunor-gtfsrt'].name, AGGREGATED.birstonosav.name])
+const DISTRICT_TWIN_M = 500
+
+function distanceM(a: TransitVehicle, b: TransitVehicle): number {
+  const k = Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180)
+  return Math.hypot((b.lon - a.lon) * 111_320 * k, (b.lat - a.lat) * 110_540)
+}
+
+/** Going the same way, or one of them standing (its heading says little). */
+function sameHeading(a: TransitVehicle, b: TransitVehicle): boolean {
+  if (a.trk === undefined || b.trk === undefined || (a.spd ?? 0) < 1 || (b.spd ?? 0) < 1) return true
+  return Math.abs((((a.trk - b.trk) % 360) + 540) % 360 - 180) < 45
 }

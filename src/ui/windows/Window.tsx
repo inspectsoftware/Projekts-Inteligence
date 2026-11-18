@@ -9,6 +9,7 @@ import {
   type Corner,
   type Guide,
   MARGIN,
+  MENU_INSET_EVENT,
   type Placement,
   type Rect,
   type Size,
@@ -172,9 +173,11 @@ export function Window({ def, sheet }: { def: WindowDef; sheet: boolean }) {
     const observer = new ResizeObserver(layout)
     observer.observe(el)
     window.addEventListener('resize', layout)
+    window.addEventListener(MENU_INSET_EVENT, layout)
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', layout)
+      window.removeEventListener(MENU_INSET_EVENT, layout)
     }
   }, [placement, sheet])
 

@@ -6,6 +6,7 @@ import { CACHE_DIR } from '../core/disk'
 import { FIXES_STAMP } from './fixes'
 import { buildRoads } from './lanes.mjs'
 import { paintNear } from './paint.mjs'
+import { fitsIn, fitsStampIn } from './photoFit.mjs'
 import { type BBox, findRoadsDir, roadsIn, roadsStamp } from './roads'
 
 /**
@@ -16,6 +17,15 @@ import { type BBox, findRoadsDir, roadsIn, roadsStamp } from './roads'
 const BUILDER = process.env.STREETS_BUILDER === 'photo' ? 'photo' : 'rules'
 /** Whether the rules builder puts its islands' edges on the paint the LĢIA orthophoto shows (Latvia). Off until it is reliable: STREETS_PAINT=1 turns it on. */
 const PAINT = process.env.STREETS_PAINT === '1' && !process.env.VITEST
+/**
+ * Whether the rules builder puts the roads on the paint the orthophoto shows, as scripts/roads/photo-fit.ts
+ * measured it ahead of time (roads/photo, or ROADS_PHOTO_DIR): on unless STREETS_FITS=0. Not in the tests,
+ * unless a test names its own folder.
+ */
+const FITS = process.env.STREETS_FITS !== '0' && !process.env.VITEST
+
+/** Where the photo fits are kept for these roads, if they are used. */
+export const photoDirOf = (roadsDir: string): string | null => (FITS ? (process.env.ROADS_PHOTO_DIR ?? join(roadsDir, 'photo')) : null)
 
 /**
  * Streets as they lie on the ground, lane by lane, built by our lane builder (lanes.mjs) from the
@@ -29,9 +39,9 @@ const PAINT = process.env.STREETS_PAINT === '1' && !process.env.VITEST
 /** The zoom the streets are cut and kept at. */
 export const STREETS_TILE_ZOOM = 15
 /** Room round a tile, degrees of longitude (about 300 m at Rīga; half as many of latitude). */
-const MARGIN = 0.005
+export const MARGIN = 0.005
 /** Raised when what a tile holds changes, so tiles kept from before are built afresh. */
-const FORMAT = 29
+const FORMAT = 39
 /** Kept apart from the transit lines' streets (server/transit/streets.ts), which share the folder above. */
 const DIR = join(CACHE_DIR, 'streets', 'lanes')
 
@@ -56,11 +66,17 @@ function anchor(f: Feature): Position {
   return [(x0 + x1) / 2, (y0 + y1) / 2]
 }
 
-/** A tile's streets, from the roads in `dir`. */
-export async function buildTile(dir: string, z: number, x: number, y: number): Promise<FeatureCollection> {
+/** What a tile is built from: its bounds, and the roads in it and the room round it. */
+export async function tileRoads(dir: string, z: number, x: number, y: number) {
   const bounds = tileBounds(z, x, y)
   const [w, s, e, n] = bounds
-  const { ways, nodes } = await roadsIn(dir, [w - MARGIN, s - MARGIN / 2, e + MARGIN, n + MARGIN / 2])
+  return { bounds, ...(await roadsIn(dir, [w - MARGIN, s - MARGIN / 2, e + MARGIN, n + MARGIN / 2])) }
+}
+
+/** A tile's streets, from the roads in `dir`, put on the photo where `photoDir` holds fits for them. */
+export async function buildTile(dir: string, z: number, x: number, y: number, photoDir: string | null = null): Promise<FeatureCollection> {
+  const { bounds, ways, nodes } = await tileRoads(dir, z, x, y)
+  const [w, s, e, n] = bounds
   let fc: FeatureCollection
   if (BUILDER === 'photo') {
     const proto = await import('./prototype/lanes-photo.mjs')
@@ -68,7 +84,8 @@ export async function buildTile(dir: string, z: number, x: number, y: number): P
     fc = proto.buildRoads([...ways, ...(extra.ways ?? [])], nodes, bounds)
     if (extra.features) fc.features.push(...extra.features)
   } else {
-    fc = buildRoads(ways, nodes, bounds)
+    const fits = photoDir && !PAINT ? fitsIn(photoDir, fitsBox(bounds)) : null
+    fc = buildRoads(ways, nodes, bounds, fits ? { fits } : undefined)
     // Then again with the photo's paint round the islands where roads part and join, their edges put on the
     // lines painted there (Latvia; STREETS_PAINT=1 turns it on).
     if (PAINT) {
@@ -92,25 +109,34 @@ export async function buildTile(dir: string, z: number, x: number, y: number): P
   return fc
 }
 
-/** What a tile is built from: the builder's format, the roads, the fixes. Null where no roads have been built. */
-export function streetsVersion(roadsDir = findRoadsDir()): string | null {
-  return roadsDir ? `${FORMAT}-${roadsStamp(roadsDir)}-${FIXES_STAMP}${BUILDER === 'photo' ? '-photo' : ''}${PAINT ? '-paint' : ''}` : null
+/** Where a tile's photo fits are read: the room round it too, as its edge roads are drawn whole. */
+const fitsBox = ([w, s, e, n]: BBox): BBox => [w - MARGIN, s - MARGIN / 2, e + MARGIN, n + MARGIN / 2]
+
+/**
+ * What a tile is built from: the builder's format, the roads, the fixes, and the photo fits round that tile
+ * (only those, so measuring one town leaves every other tile's cache and ETag as it was). Without a tile, the
+ * version leaves the fits out. Null where no roads have been built.
+ */
+export function streetsVersion(roadsDir = findRoadsDir(), photoDir = roadsDir ? photoDirOf(roadsDir) : null, tile?: [number, number, number]): string | null {
+  if (!roadsDir) return null
+  const fits = tile && photoDir && BUILDER !== 'photo' && !PAINT ? fitsStampIn(photoDir, fitsBox(tileBounds(...tile))) : ''
+  return `${FORMAT}-${roadsStamp(roadsDir)}-${FIXES_STAMP}${BUILDER === 'photo' ? '-photo' : ''}${PAINT ? '-paint' : ''}${fits ? `-f${fits}` : ''}`
 }
 
 /** Tiles being built now, so two visitors asking for one tile wait for the same build. */
 const building = new Map<string, Promise<Buffer | null>>()
 
 /** A tile's streets as gzipped GeoJSON: from disk when built from these roads, else built (and kept). Null where no roads have been built. */
-export async function streetTile(z: number, x: number, y: number, roadsDir = findRoadsDir(), dir = DIR): Promise<Buffer | null> {
+export async function streetTile(z: number, x: number, y: number, roadsDir = findRoadsDir(), dir = DIR, photoDir = roadsDir ? photoDirOf(roadsDir) : null): Promise<Buffer | null> {
   if (!roadsDir) return null
-  const file = join(dir, `${z}-${x}-${y}-v${streetsVersion(roadsDir)}.json.gz`)
+  const file = join(dir, `${z}-${x}-${y}-v${streetsVersion(roadsDir, photoDir, [z, x, y])}.json.gz`)
   const kept = await readFile(file).catch(() => null)
   if (kept) return kept
   const pending = building.get(file)
   if (pending) return pending
   const job = (async () => {
     try {
-      const gz = gzipSync(JSON.stringify(await buildTile(roadsDir, z, x, y)))
+      const gz = gzipSync(JSON.stringify(await buildTile(roadsDir, z, x, y, photoDir)))
       await mkdir(dir, { recursive: true })
       await writeFile(file, gz).catch(() => undefined)
       return gz

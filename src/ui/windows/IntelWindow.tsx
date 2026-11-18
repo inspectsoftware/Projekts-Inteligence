@@ -6,8 +6,8 @@ import { formatAge } from '../../lib/format'
 import { useFeed } from '../../runtime/useFeed'
 import { useNow } from '../../runtime/useNow'
 import { useFeeds } from '../../state/feeds'
-import { type IntelCountry, type IntelSort, useIntel } from '../../state/intel'
-import { Segmented } from '../kit'
+import { type IntelSort, useIntel } from '../../state/intel'
+import { CountryPicker } from '../kit'
 import { type Row, rowsFor, sourcesOf } from './intel'
 
 /** Colours by level: calm, noted, raised, then three weights of alarm. A routine headline's own badge and bar stay quiet. */
@@ -28,12 +28,11 @@ const SORTS: readonly { id: IntelSort; label: string }[] = [
   { id: 'latest', label: t('Latest') },
 ]
 
-const FILTERS: readonly { id: IntelCountry; label: string; hint: string }[] = [
-  { id: 'all', label: t('All'), hint: t('Every headline') },
+const FILTERS = [
   { id: 'LV', label: 'LV', hint: t('Headlines about Latvia') },
   { id: 'LT', label: 'LT', hint: t('Headlines about Lithuania') },
   { id: 'EE', label: 'EE', hint: t('Headlines about Estonia') },
-]
+] as const
 
 const CHROME = 'text-[9.5px] tracking-[0.12em] uppercase'
 /** A native menu dressed like the switches beside it: it holds six options in the room of one. */
@@ -229,11 +228,27 @@ const OUTLET_KINDS = [
   { id: 'analysis', label: t('Analysis and investigations') },
 ] as const
 
-/** Every outlet the headlines are read from, by what kind of voice it is. */
-function Sources({ outlets }: { outlets: readonly NewsOutlet[] }) {
+/** What the window is, in a few plain lines, the scale of its levels, and every outlet the headlines are read from, by what kind of voice it is. */
+function About({ outlets }: { outlets: readonly NewsOutlet[] }) {
   return (
     <div className="px-3 py-2">
-      <p className="font-sans text-xs leading-relaxed text-fg-dim">
+      <ul className="grid list-disc gap-1 pl-4 font-sans text-xs leading-relaxed text-fg marker:text-fg-mute">
+        <li>{t('Headlines on security and defence in Latvia, Lithuania and Estonia, from the newsrooms and official bodies listed below, read again every ten minutes.')}</li>
+        <li>{t('Each headline is rated for importance, 0 to 100, and given a level from L0, routine, to L5, the gravest.')}</li>
+        <li>{t('The level at the top is the region’s. The brief under it is written by a language model when one is available (marked AI), otherwise by keyword rules (marked Rules).')}</li>
+        <li>{t('Every headline links to the publisher’s own report: read it there before you rely on it.')}</li>
+      </ul>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+        {LEVELS.map((level) => (
+          <div key={level} className="contents">
+            <dt>
+              <LevelBadge level={level} />
+            </dt>
+            <dd className="font-sans text-xs text-fg-dim">{t(LEVEL_NAMES[level])}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 font-sans text-xs leading-relaxed text-fg-dim">
         {t('A story counts as confirmed when a second, unrelated publisher or an official body carries it. These are the publishers read.')}
       </p>
       {OUTLET_KINDS.map((kind) => (
@@ -257,24 +272,24 @@ function Sources({ outlets }: { outlets: readonly NewsOutlet[] }) {
   )
 }
 
-/** The region's level and brief, then every headline behind them, ranked. The body of the Intel feed window. */
+/** The region's level and brief, then every headline behind them, ranked. The body of the Security news window. */
 export function IntelWindow() {
   const news = useFeed('news', 'news')
   const brief = useFeed('brief', 'brief')
   const now = useNow(60_000)
-  const [showSources, setShowSources] = useState(false)
-  const { sort, country, minLevel, setSort, setCountry, setMinLevel } = useIntel()
-  const rows = rowsFor(news?.items ?? [], brief?.ratings, { sort, country, minLevel })
+  const [showAbout, setShowAbout] = useState(false)
+  const { sort, countries, minLevel, setSort, setCountries, setMinLevel } = useIntel()
+  const rows = rowsFor(news?.items ?? [], brief?.ratings, { sort, countries, minLevel })
 
   return (
     <div className="text-[11px]">
       <Reading brief={brief} items={news?.items} now={now} />
       {/* Stays in reach while the list scrolls. One row where there is room; the two menus drop below it in a narrow window. */}
       <div className="sticky top-0 z-10 flex flex-wrap gap-1.5 border-b border-line bg-ink-900 px-3 py-1.5">
-        <div className="min-w-32 flex-1">
-          <Segmented<IntelCountry> label={t('Country')} value={country} options={FILTERS} onChange={setCountry} />
+        <div className="min-w-44 flex-1">
+          <CountryPicker label={t('Country')} value={countries} options={FILTERS} allHint={t('Every headline')} onChange={setCountries} />
         </div>
-        <div className="flex flex-1 gap-1.5">
+        <div className="flex min-w-60 flex-1 gap-1.5">
           <select aria-label={t('Order')} title={t('Order')} value={sort} onChange={(event) => setSort(event.target.value as IntelSort)} className={MENU}>
             {SORTS.map((option) => (
               <option key={option.id} value={option.id}>
@@ -297,17 +312,17 @@ export function IntelWindow() {
           </select>
           <button
             type="button"
-            aria-pressed={showSources}
-            title={t('The publishers the headlines are read from')}
-            onClick={() => setShowSources(!showSources)}
-            className={`shrink-0 border border-line px-1.5 text-[10px] tracking-[0.08em] uppercase hover:text-fg ${showSources ? 'bg-accent/15 text-accent' : 'bg-ink-850 text-fg-dim'}`}
+            aria-pressed={showAbout}
+            title={t('What this is, how it is rated, and the publishers the headlines are read from')}
+            onClick={() => setShowAbout(!showAbout)}
+            className={`shrink-0 border border-line px-1.5 text-[10px] tracking-[0.08em] uppercase hover:text-fg ${showAbout ? 'bg-accent/15 text-accent' : 'bg-ink-850 text-fg-dim'}`}
           >
-            {t('Sources')}
+            {t('About and sources')}
           </button>
         </div>
       </div>
-      {showSources ? (
-        <Sources outlets={news?.sources ?? []} />
+      {showAbout ? (
+        <About outlets={news?.sources ?? []} />
       ) : rows.length > 0 ? (
         <ul>
           {rows.map((row) => (
@@ -315,7 +330,7 @@ export function IntelWindow() {
           ))}
         </ul>
       ) : (
-        <p className="p-3 text-fg-mute">{news ? t('No headline matches these filters') : t('Waiting for data…')}</p>
+        <p className="p-3 text-fg-mute">{news ? countries.length === 0 ? t('No country chosen: pick one or more above') : t('No headline matches these filters') : t('Waiting for data…')}</p>
       )}
     </div>
   )

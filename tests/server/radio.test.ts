@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createApp } from '../../server/app'
 import { RadioBusy, createRadioSearch, normaliseStations } from '../../server/http/radio'
 import { buildCsp } from '../../shared/csp'
+import { homeCountry } from '../../shared/radio'
 
 const station = (over: Record<string, unknown> = {}) => ({
   stationuuid: 'a1',
@@ -77,5 +78,11 @@ describe('radio stations', () => {
     const policy = new Map(buildCsp().split('; ').map((directive) => [directive.split(' ')[0], directive.split(' ').slice(1)]))
     expect(policy.get('media-src')).toContain('https:')
     for (const directive of ['default-src', 'script-src', 'connect-src', 'img-src', 'frame-src']) expect(policy.get(directive), directive).not.toContain('https:')
+  })
+})
+
+describe('radio before anything is typed', () => {
+  it("lists the reader's own Baltic country, Latvia for everyone else", () => {
+    expect(['lv', 'lt', 'et', 'ru', 'en'].map(homeCountry)).toEqual(['Latvia', 'Lithuania', 'Estonia', 'Latvia', 'Latvia'])
   })
 })

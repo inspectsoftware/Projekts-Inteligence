@@ -1,4 +1,5 @@
 import type { Map } from 'maplibre-gl'
+import { isReviewableKind, placeKey } from '../../shared/community'
 import { COUNTRY_CODES, type CountryCode } from '../../shared/countries'
 import type { PlaceFact, PlaceInfo } from '../../shared/feeds'
 import { lang, t } from '../i18n'
@@ -57,9 +58,12 @@ function describe(place: PlaceInfo, lon: number, lat: number): InspectorModel {
       })
     }
   }
+  // A named venue OpenStreetMap knows by its element can be reviewed; a town, a country or somebody's house cannot.
+  const key = place.osm && place.named && isReviewableKind(place.kind) ? placeKey({ osm: place.osm, name: place.name, lon: place.lon, lat: place.lat }) : null
   return {
     // OpenStreetMap's own word for what the place is: "village", "state", "country".
     kicker: place.kind.replaceAll('_', ' '),
+    place: key?.startsWith('osm:') ? { key, name: place.name, lon: place.lon, lat: place.lat, kind: place.kind } : undefined,
     title: place.name,
     subtitle: place.chain.join(' · ') || undefined,
     note: place.extract ?? undefined,

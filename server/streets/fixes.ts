@@ -3,11 +3,7 @@
  * photos), its tags as they should be, by way id. Applied as the roads are read (roads.ts). Worth
  * fixing in OSM itself too; once it is, the entry here can go.
  */
-export const ROAD_FIXES: Record<number, Record<string, string>> = {
-  // The slip road joining Kārļa Ulmaņa gatve north-west of Jūrkalnes iela: its right lane ends into
-  // the left one before the slip road joins; OSM has it the other way round (merge_to_right|through).
-  1117665606: { 'turn:lanes': 'through|merge_to_left' },
-}
+export const ROAD_FIXES: Record<number, Record<string, string>> = {}
 
 /** Changes when the fixes do, so tiles built before them are built again. */
 export const FIXES_STAMP = (() => {

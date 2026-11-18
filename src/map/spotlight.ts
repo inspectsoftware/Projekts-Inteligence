@@ -54,7 +54,8 @@ export function addSpotlight(map: Map, border: BorderCollection): void {
     paint: {
       'fill-color': '#04070a',
       // Eases off closer in and is gone by a town's scale, where the basemap's own, exact border shows.
-      'fill-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.62, 9, 0.45, 11, 0],
+      // Not on the globe far out, where it would hide the day and the night (map/dayNight.ts).
+      'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0, 5, 0.62, 9, 0.45, 11, 0],
     },
   }, firstLabel)
   map.addLayer({

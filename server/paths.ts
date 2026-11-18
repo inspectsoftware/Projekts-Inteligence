@@ -23,6 +23,18 @@ export function findTilesDir(env: Record<string, string | undefined> = process.e
   return null
 }
 
+/**
+ * Where what visitors add (deals, reviews) is kept: DATA_DIR when set, else data/ at the project's
+ * root. Not the temp folder the caches use, which the host may empty. A deploy may rebuild the
+ * app's own folder too, so on the host DATA_DIR should point outside it.
+ */
+export function findDataDir(env: Record<string, string | undefined> = process.env): string {
+  if (env.DATA_DIR) return env.DATA_DIR
+  // server/*.ts from source, dist/server/index.js built, or a chunk folder under dist/server.
+  const root = [resolve(here, '..'), resolve(here, '../..'), resolve(here, '../../..')].find((dir) => existsSync(join(dir, 'package.json')))
+  return join(root ?? resolve(here, '..'), 'data')
+}
+
 /** Locates the built client (dist/client), or null when it has not been built. */
 export function findClientDir(): string | null {
   const candidates = [

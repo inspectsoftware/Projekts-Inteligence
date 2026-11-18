@@ -31,12 +31,14 @@ export interface TrainProps {
   gps: boolean
   stopped: boolean
   traction: 'diesel' | 'electric' | null
-  /** Whose train: Latvia's Vivi where not said; Estonia's Elron. */
-  operator?: 'elron'
+  /** Whose train: Latvia's Vivi where not said; Estonia's Elron; Lithuania's LTG Link (by its timetable, server/transit/scheduled.ts). */
+  operator?: 'elron' | 'ltg'
   /** Where it is going, where the feed says. */
   destination?: string
   /** Its timetable trip (Elron's GTFS trip_id), for its card. */
   trip?: string
+  /** The way it went along its line since the last fix, [lon, lat], as TransitProps.path (server/feeds/trains.ts). */
+  path?: [number, number][]
 }
 
 export type Train = Entity<TrainProps>

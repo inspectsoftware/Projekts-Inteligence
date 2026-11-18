@@ -42,6 +42,12 @@ export function clientAddress(c: Context, hops: number): string | null {
   return hops > 0 ? chain[Math.max(0, chain.length - hops)] : chain[0]
 }
 
+/** The address of the connection itself, from @hono/node-server's request, or null (tests, other runtimes). */
+export function socketAddress(c: Context): string | null {
+  const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
+  return env?.incoming?.socket?.remoteAddress ?? null
+}
+
 /**
  * A courtesy limit per client address. Every feed is cached, so a flood cannot reach the
  * upstreams; this only keeps one runaway script from eating the process. A visitor's own

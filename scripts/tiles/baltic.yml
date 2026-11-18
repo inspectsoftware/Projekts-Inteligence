@@ -1,0 +1,522 @@
+# Our own vector tiles of Estonia, Latvia and Lithuania, from OpenStreetMap, built with Planetiler
+# (scripts/build-tiles.mjs). What a city map needs close in, in a schema of our own: above all the
+# roads keep their lanes (count each way, turn:lanes, placement, width), which the tiles we used
+# before drop. The sea and the coast at low zoom stay with OpenFreeMap underneath.
+schema_name: Projekts Inteliģence Baltic
+schema_description: Streets, buildings, land and places of the Baltic states, with lane data on the roads
+attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>'
+version: 1
+is_overlay: false
+
+args:
+  minzoom: 0
+  maxzoom: 14
+
+sources:
+  # The three countries' extracts merged into one by scripts/build-tiles.mjs: Planetiler reads one OSM file.
+  osm:
+    type: osm
+    local_path: scripts/.cache/osm/baltic.osm.pbf
+
+tag_mappings:
+  lanes: integer
+  lanes:forward: integer
+  lanes:backward: integer
+  layer: integer
+  population: integer
+  building:levels: integer
+
+definitions:
+  sources: &sources [osm]
+
+layers:
+  # ---- land -------------------------------------------------------------------------------------
+  - id: landcover
+    features:
+      - source: *sources
+        geometry: polygon
+        min_zoom:
+          default_value: 12
+          overrides:
+            7:
+              landuse: forest
+              natural: wood
+            10:
+              landuse: [residential, industrial, farmland]
+              natural: [wetland, beach, sand]
+        min_size: 2
+        include_when:
+          landuse: [forest, residential, industrial, commercial, retail, grass, meadow, farmland, cemetery, allotments, railway, construction, garages, recreation_ground, village_green]
+          natural: [wood, scrub, heath, wetland, beach, sand, grassland]
+          leisure: [park, garden, pitch, playground, sports_centre, golf_course, nature_reserve, stadium]
+          amenity: [school, university, college, hospital, parking, kindergarten]
+        attributes:
+          # A wood is a wood whatever landuse it is also tagged with (a park or a recreation ground
+          # mapped natural=wood as well): the map fills it as one and the 3D forest plants it.
+          - key: class
+            value: '${ "natural" in feature.tags && feature.tags.natural == "wood" ? "wood" : ("landuse" in feature.tags ? feature.tags.landuse : ("natural" in feature.tags ? feature.tags.natural : ("leisure" in feature.tags ? feature.tags.leisure : feature.tags.amenity))) }'
+          # Needle, broad or mixed, close in only, so the forests merged far out stay merged: the 3D
+          # forest's firs and round trees (map/osmTrees.ts).
+          - key: leaf_type
+            tag_value: leaf_type
+            min_zoom: 13
+    tile_post_process:
+      merge_polygons:
+        min_area: 2
+        tolerance: 1
+
+  # ---- water ------------------------------------------------------------------------------------
+  - id: water
+    features:
+      - source: *sources
+        geometry: polygon
+        min_zoom:
+          default_value: 11
+          overrides:
+            6:
+              natural: water
+              water: [lake, lagoon]
+        min_size: 2
+        include_when:
+          natural: water
+          waterway: riverbank
+          landuse: [reservoir, basin]
+        attributes:
+          - key: class
+            value: '${ "water" in feature.tags ? feature.tags.water : "water" }'
+    tile_post_process:
+      merge_polygons:
+        min_area: 2
+        tolerance: 1
+
+  - id: waterway
+    features:
+      - source: *sources
+        geometry: line
+        min_zoom:
+          default_value: 13
+          overrides:
+            8:
+              waterway: river
+            11:
+              waterway: canal
+        include_when:
+          waterway: [river, canal, stream, ditch, drain]
+        attributes:
+          - key: class
+            tag_value: waterway
+          - key: name
+            tag_value: name
+            min_zoom: 12
+
+  # ---- buildings --------------------------------------------------------------------------------
+  - id: building
+    features:
+      - source: *sources
+        geometry: polygon
+        min_zoom: 13
+        min_size: 1
+        include_when:
+          building: __any__
+        exclude_when:
+          building: ['no', 'roof']
+        attributes:
+          - key: levels
+            tag_value: building:levels
+            type: integer
+          - key: height
+            tag_value: height
+
+  # ---- roads ------------------------------------------------------------------------------------
+  # Every road, with what drawing it lane by lane needs: lanes each way, what each is for, where the
+  # way runs among them, its width, and whether it is on a bridge or in a tunnel.
+  - id: road
+    features:
+      - source: *sources
+        geometry: line
+        min_zoom:
+          default_value: 14
+          overrides:
+            5:
+              highway: [motorway, trunk]
+            7:
+              highway: primary
+            9:
+              highway: [secondary, motorway_link, trunk_link]
+            10:
+              highway: [tertiary, primary_link]
+            12:
+              highway: [unclassified, residential, secondary_link, tertiary_link, busway]
+            13:
+              highway: [living_street, service, pedestrian, track]
+        include_when:
+          highway: [motorway, motorway_link, trunk, trunk_link, primary, primary_link, secondary, secondary_link, tertiary, tertiary_link, unclassified, residential, living_street, busway, service, pedestrian, track, footway, cycleway, path, steps]
+        exclude_when:
+          area: 'yes'
+        attributes:
+          - key: class
+            tag_value: highway
+          - key: name
+            tag_value: name
+            min_zoom: 12
+          - key: ref
+            tag_value: ref
+          - key: oneway
+            tag_value: oneway
+          - key: service
+            tag_value: service
+            min_zoom: 13
+          - key: bridge
+            value: true
+            include_when:
+              bridge: __any__
+            exclude_when:
+              bridge: 'no'
+          - key: tunnel
+            value: true
+            include_when:
+              tunnel: __any__
+            exclude_when:
+              tunnel: 'no'
+          - key: layer
+            tag_value: layer
+            type: integer
+          # Lanes, close in only, where they are drawn.
+          - key: lanes
+            tag_value: lanes
+            type: integer
+            min_zoom: 14
+          - key: lanes_fw
+            tag_value: lanes:forward
+            type: integer
+            min_zoom: 14
+          - key: lanes_bw
+            tag_value: lanes:backward
+            type: integer
+            min_zoom: 14
+          - key: turn
+            tag_value: turn:lanes
+            min_zoom: 14
+          - key: turn_fw
+            tag_value: turn:lanes:forward
+            min_zoom: 14
+          - key: turn_bw
+            tag_value: turn:lanes:backward
+            min_zoom: 14
+          - key: placement
+            tag_value: placement
+            min_zoom: 14
+          - key: width
+            tag_value: width
+            min_zoom: 14
+          - key: bus
+            tag_value: lanes:bus
+            min_zoom: 14
+          - key: surface
+            tag_value: surface
+            min_zoom: 14
+    tile_post_process:
+      merge_line_strings:
+        min_length: 0.5
+        tolerance: 0.5
+        tolerance_at_max_zoom: 0.0625
+        buffer: 5
+
+  - id: rail
+    features:
+      - source: *sources
+        geometry: line
+        min_zoom:
+          default_value: 13
+          overrides:
+            8:
+              railway: rail
+            11:
+              railway: [tram, light_rail, narrow_gauge]
+        include_when:
+          railway: [rail, tram, light_rail, narrow_gauge, subway]
+        exclude_when:
+          service: [yard, siding, spur, crossover]
+        attributes:
+          - key: class
+            tag_value: railway
+          - key: bridge
+            value: true
+            include_when:
+              bridge: __any__
+            exclude_when:
+              bridge: 'no'
+          - key: tunnel
+            value: true
+            include_when:
+              tunnel: __any__
+            exclude_when:
+              tunnel: 'no'
+          # How high a bridge stands over what it crosses, for its piers (map/bridges.ts).
+          - key: layer
+            tag_value: layer
+            type: integer
+
+  # ---- places and things ------------------------------------------------------------------------
+  - id: place
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom:
+          default_value: 13
+          overrides:
+            4:
+              place: city
+            7:
+              place: town
+            10:
+              place: village
+            11:
+              place: [suburb, island]
+        include_when:
+          place: [city, town, village, hamlet, suburb, neighbourhood, quarter, island]
+        attributes:
+          - key: class
+            tag_value: place
+          - key: name
+            tag_value: name
+          - key: name_en
+            tag_value: name:en
+          - key: name_ru
+            tag_value: name:ru
+          - key: name_lv
+            tag_value: name:lv
+          - key: name_lt
+            tag_value: name:lt
+          - key: name_et
+            tag_value: name:et
+          - key: population
+            tag_value: population
+            type: integer
+
+  - id: poi
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom: 14
+        include_when:
+          __all__:
+            name: __any__
+            __any__:
+              amenity: __any__
+              shop: __any__
+              tourism: __any__
+              leisure: [park, stadium, sports_centre, swimming_pool]
+              railway: [station, halt]
+        attributes: &poi_attributes
+          - key: class
+            value: '${ "amenity" in feature.tags ? "amenity" : ("shop" in feature.tags ? "shop" : ("tourism" in feature.tags ? "tourism" : ("railway" in feature.tags ? "railway" : "leisure"))) }'
+          - key: subclass
+            value: '${ "amenity" in feature.tags ? feature.tags.amenity : ("shop" in feature.tags ? feature.tags.shop : ("tourism" in feature.tags ? feature.tags.tourism : ("railway" in feature.tags ? feature.tags.railway : feature.tags.leisure))) }'
+          - key: name
+            tag_value: name
+      - source: *sources
+        geometry: polygon_centroid
+        min_zoom: 14
+        include_when:
+          __all__:
+            name: __any__
+            building: __any__
+            __any__:
+              amenity: __any__
+              shop: __any__
+              tourism: __any__
+        attributes: *poi_attributes
+
+  - id: housenumber
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom: 14
+        include_when:
+          addr:housenumber: __any__
+        attributes:
+          - key: number
+            tag_value: addr:housenumber
+      - source: *sources
+        geometry: polygon_centroid
+        min_zoom: 14
+        include_when:
+          __all__:
+            addr:housenumber: __any__
+            building: __any__
+        attributes:
+          - key: number
+            tag_value: addr:housenumber
+
+  # ---- street furniture: traffic lights and stops, drawn standing up close in (map/streetFurniture.ts)
+  - id: traffic_signal
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom: 14
+        include_when:
+          __any__:
+            highway: traffic_signals
+            crossing: traffic_signals
+        attributes:
+          # Lights for the traffic on the road, or a pedestrian crossing's own.
+          - key: kind
+            value: '${ feature.tags.highway == "traffic_signals" ? "road" : "crossing" }'
+          # Which way along the road they face, where OSM says: forward, backward or both.
+          - key: direction
+            value: '${ "traffic_signals:direction" in feature.tags ? feature.tags["traffic_signals:direction"] : ("direction" in feature.tags ? feature.tags.direction : "") }'
+
+  - id: stop
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom: 14
+        include_when:
+          __any__:
+            highway: bus_stop
+            railway: tram_stop
+            public_transport: platform
+        exclude_when:
+          railway: [platform, station, halt]
+        attributes:
+          - key: name
+            tag_value: name
+          - key: shelter
+            tag_value: shelter
+          - key: bench
+            tag_value: bench
+          - key: mode
+            value: '${ "railway" in feature.tags && feature.tags.railway == "tram_stop" ? "tram" : ("tram" in feature.tags && feature.tags.tram == "yes" ? "tram" : "bus") }'
+
+  # Pedestrian crossings on the roads, drawn as zebras by map/furniture.ts; unmarked ones left out.
+  - id: crossing
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom: 14
+        include_when:
+          highway: crossing
+        exclude_when:
+          crossing: [unmarked, no, informal]
+        attributes:
+          - key: kind
+            value: '${ "crossing" in feature.tags ? feature.tags.crossing : "" }'
+
+  # Single trees, for the 3D city where the city's own tree survey does not reach (map/osmTrees.ts).
+  - id: tree
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom: 14
+        include_when:
+          natural: tree
+        attributes:
+          - key: height
+            tag_value: height
+          # What kind of tree, so a pine or a spruce is drawn as a fir (map/osmTrees.ts, isConifer).
+          - key: leaf_type
+            tag_value: leaf_type
+          - key: leaf_cycle
+            tag_value: leaf_cycle
+          - key: genus
+            tag_value: genus
+          - key: species
+            tag_value: species
+          - key: taxon
+            tag_value: taxon
+      # Rows of trees (an alley, poplars along a road), as lines: map/osmTrees.ts plants them along it.
+      - source: *sources
+        geometry: line
+        min_zoom: 14
+        include_when:
+          natural: tree_row
+        attributes:
+          - key: height
+            tag_value: height
+          - key: leaf_type
+            tag_value: leaf_type
+          - key: leaf_cycle
+            tag_value: leaf_cycle
+          - key: genus
+            tag_value: genus
+          - key: species
+            tag_value: species
+          - key: taxon
+            tag_value: taxon
+
+  # Power: pylons and poles standing in 3D, and the wires between them (map/power.ts). The lines'
+  # own vertices are simplified away at z14, so the supports come as points of their own and the
+  # wires are strung between those. Voltage comes as tagged ("330000;110000"): the client reads the first.
+  - id: power
+    features:
+      - source: *sources
+        geometry: point
+        min_zoom: 14
+        include_when:
+          power: [tower, pole, portal]
+        attributes:
+          - key: kind
+            tag_value: power
+          - key: height
+            tag_value: height
+          - key: design
+            tag_value: design
+          - key: structure
+            tag_value: structure
+          - key: line_attachment
+            tag_value: line_attachment
+      - source: *sources
+        geometry: line
+        min_zoom:
+          default_value: 14
+          overrides:
+            13:
+              power: line
+        include_when:
+          power: [line, minor_line]
+        attributes:
+          - key: kind
+            tag_value: power
+          - key: voltage
+            tag_value: voltage
+          - key: cables
+            tag_value: cables
+          - key: circuits
+            tag_value: circuits
+          - key: wires
+            tag_value: wires
+          - key: layer
+            tag_value: layer
+            type: integer
+
+# Checked with `java -jar scripts/.cache/osm/planetiler.jar verify scripts/tiles/baltic.yml`.
+examples:
+  - name: a wood on a recreation ground is a wood
+    input:
+      source: osm
+      geometry: polygon
+      tags:
+        landuse: recreation_ground
+        natural: wood
+    output:
+      layer: landcover
+      geometry: polygon
+      min_zoom: 7
+      allow_extra_tags: true
+      tags:
+        class: wood
+  - name: a row of trees comes as a line
+    input:
+      source: osm
+      geometry: line
+      tags:
+        natural: tree_row
+        leaf_type: broadleaved
+    output:
+      layer: tree
+      geometry: line
+      min_zoom: 14
+      allow_extra_tags: true
+      tags:
+        leaf_type: broadleaved

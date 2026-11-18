@@ -133,6 +133,38 @@ describe('feed api', () => {
     expect(res.headers.get('vary')).toContain('Accept-Encoding')
   })
 
+  it('sends only the kinds and regions of public transport picked, each with its own validator', async () => {
+    const vehicle = (id: string, network: string, mode: string) => ({ id, kind: 'transit' as const, lon: 24, lat: 57, ts: 1, flags: 0, props: { network, mode, route: '1', vehicle: null } })
+    const transit: FeedDef = {
+      ...aircraft,
+      id: 'transit',
+      load: async () => ({ shape: 'entities', entities: [vehicle('a', 'Rīga', 'bus'), vehicle('b', 'Tallinn', 'bus'), vehicle('c', 'Rīga', 'tram'), vehicle('d', 'Vilnius', 'trolleybus')] }),
+    }
+    const instance = createApp({ clientDir: null, feeds: { transit }, cache: new FeedCache({ log: () => {} }) })
+    const ids = async (pick: string) => {
+      const res = await instance.request(`/api/feed/transit?pick=${encodeURIComponent(pick)}`)
+      const body = (await res.json()) as FeedBody
+      return { etag: res.headers.get('etag'), ids: body.payload.shape === 'entities' ? body.payload.entities.map((e) => e.id) : [] }
+    }
+    expect((await ids('bus:LV,tram:all')).ids).toEqual(['a', 'c'])
+    expect((await ids('bus:LV;Tallinn,trolleybus:Rīga;Vilnius')).ids).toEqual(['a', 'b', 'd'])
+    expect((await ids('bus:Tallinn')).ids).toEqual(['b'])
+    expect((await ids('')).ids).toEqual([])
+    const whole = await instance.request('/api/feed/transit')
+    const all = (await whole.json()) as FeedBody
+    expect(all.payload.shape === 'entities' && all.payload.entities).toHaveLength(4)
+    const picked = await ids('trolleybus:LT')
+    expect(picked.etag).not.toBe(whole.headers.get('etag'))
+    const again = await instance.request(`/api/feed/transit?pick=${encodeURIComponent('trolleybus:LT')}`, { headers: { 'if-none-match': picked.etag! } })
+    expect(again.status).toBe(304)
+    expect((await instance.request('/api/feed/transit?pick=plane:LV')).status).toBe(400)
+    // A town that is not one of the networks would only be one more copy to keep.
+    expect((await instance.request('/api/feed/transit?pick=bus:zzz1')).status).toBe(400)
+    // How many of each kind each town runs comes along, so the menu offers only towns that have the kind.
+    const cut = (await (await instance.request('/api/feed/transit?pick=bus:LV')).json()) as FeedBody
+    expect(cut.payload.shape === 'entities' && cut.payload.served).toEqual({ 'bus|Rīga': 1, 'bus|Tallinn': 1, 'tram|Rīga': 1, 'trolleybus|Vilnius': 1 })
+  })
+
   it('rejects unknown feeds, and known ones this server does not carry', async () => {
     expect((await app().request('/api/feed/passwords')).status).toBe(404)
     expect((await app().request('/api/feed/trains')).status).toBe(404)

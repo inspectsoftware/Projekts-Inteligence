@@ -45,13 +45,15 @@ const brief: IntelBrief = {
 }
 
 describe('the list behind the window', () => {
-  const all = { sort: 'importance', country: 'all', minLevel: 0 } as const
+  const all = { sort: 'importance', countries: ['LV', 'LT', 'EE'], minLevel: 0 } as const
 
   it('orders by importance or by time, and narrows by country and level', () => {
     const links = (choice: Parameters<typeof rowsFor>[2]) => rowsFor([budget, drone, drill], undefined, choice).map((row) => row.publisher)
     expect(links(all)).toEqual(['LSM', 'ERR', 'LRT'])
     expect(links({ ...all, sort: 'latest' })).toEqual(['LRT', 'LSM', 'ERR'])
-    expect(links({ ...all, country: 'EE' })).toEqual(['ERR'])
+    expect(links({ ...all, countries: ['EE'] })).toEqual(['ERR'])
+    expect(links({ ...all, countries: ['EE', 'LV'] })).toEqual(['LSM', 'ERR'])
+    expect(links({ ...all, countries: [] })).toEqual([])
     expect(links({ ...all, minLevel: 1 })).toEqual(['LSM', 'ERR'])
   })
 

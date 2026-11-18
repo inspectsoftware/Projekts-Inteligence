@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Entity } from '../../shared/entity'
 import type { FeedBody } from '../../shared/feeds'
 import { haversine } from '../../shared/geo/sphere'
-import { positionAt } from '../../src/map/motion'
+import { positionAt, wayFrom } from '../../src/map/motion'
 import { observeServerTime, serverNow } from '../../src/runtime/clock'
 import { clearFeed, getEntities, getEntity, ingest, subscribeEntities } from '../../src/runtime/entityStore'
 import { getTrail, recordTrails } from '../../src/runtime/trails'
@@ -155,8 +155,68 @@ describe('a feed that moves its vehicles only now and then', () => {
     for (const ts of [6000, 12_000, 18_000, 24_000]) positionAt(tram(24, ts), ts)
     const on = tram(24.005, 30_000)
     positionAt(on, 30_000)
-    // Six seconds later it is nowhere near there yet; half a minute later it is.
-    expect(positionAt(on, 36_000)[0]).toBeLessThan(24.001)
+    // Six seconds later it is a fifth of the way, at its even pace; half a minute later it is there.
+    expect(positionAt(on, 36_000)[0]).toBeCloseTo(24.001, 6)
     expect(positionAt(on, 60_000)[0]).toBeCloseTo(24.005, 6)
+  })
+})
+
+describe('a bus kept to its route between fixes', () => {
+  const bus = (id: string, lon: number, ts: number, props: Record<string, unknown> = {}) =>
+    ({ ...aircraft(id, { spd: 10, trk: 90 }), kind: 'transit' as const, lon, lat: 57, ts, props }) as Parameters<typeof positionAt>[0]
+  const metresEast = (lon: number) => (lon - 24) * 111_320 * Math.cos((57 * Math.PI) / 180)
+
+  it('goes at an even pace, not stopping dead at every fix', () => {
+    positionAt(bus('even', 24, 0), 0)
+    // About 61 m at 10 m/s: half way after 3 s, and no slower at the start than in the middle.
+    const next = bus('even', 24.001, 1000)
+    positionAt(next, 1000)
+    expect(metresEast(positionAt(next, 2000)[0])).toBeCloseTo(10, 0)
+    expect(metresEast(positionAt(next, 4000)[0])).toBeCloseTo(30, 0)
+  })
+
+  it('pays no heed to a fix older than the one it is going to', () => {
+    positionAt(bus('late', 24, 0), 0)
+    positionAt(bus('late', 24.001, 1000), 1000)
+    const stale = bus('late', 23.9995, 500)
+    expect(positionAt(stale, 20_000)[0]).toBeCloseTo(24.001, 6)
+  })
+
+  it('waits for a fix that lands well behind it rather than driving back, and is eased there if it stays behind', () => {
+    positionAt(bus('behind', 24, 0), 0)
+    positionAt(bus('behind', 24.002, 1000), 1000)
+    expect(positionAt(bus('behind', 24.002, 1000), 30_000)[0]).toBeCloseTo(24.002, 6)
+    // 100 m back the way it came: it stands.
+    expect(positionAt(bus('behind', 24.0005, 31_000), 31_000)[0]).toBeCloseTo(24.002, 6)
+    expect(positionAt(bus('behind', 24.0005, 33_000), 40_000)[0]).toBeCloseTo(24.002, 6)
+    // Still behind a quarter of a minute on: its drawing was wrong, and it is eased back to the fix in one short glide.
+    expect(positionAt(bus('behind', 24.0005, 47_000), 47_000)[0]).toBeCloseTo(24.002, 6)
+    expect(positionAt(bus('behind', 24.0005, 47_000), 48_000)[0]).toBeCloseTo(24.00125, 6)
+    expect(positionAt(bus('behind', 24.0005, 47_000), 49_000)[0]).toBeCloseTo(24.0005, 6)
+    // Hundreds of metres back: put there at once.
+    expect(positionAt(bus('behind', 23.99, 50_000), 50_000)[0]).toBeCloseTo(23.99, 6)
+  })
+
+  it('goes on round a loop at its terminus along the way it went, though the fix lies behind it by its heading', () => {
+    // A loop: east 60 m, north, then back west. The new fix is west of where it is drawn, and heading west.
+    positionAt(bus('loop', 24, 0), 0)
+    const loop: [number, number][] = [[24, 57], [24.001, 57], [24.001, 57.0005], [24.0002, 57.0005]]
+    const round = bus('loop', 24.0002, 1000, { path: loop })
+    const fix = { ...round, lat: 57.0005, trk: 270 }
+    // Drawn at the loop's start: had it gone by the fix's heading alone, it would stand, then jump.
+    positionAt(fix, 1000)
+    const [lon, lat] = positionAt(fix, 9000)
+    // Eight seconds on at 10 m/s, about 80 m round: past the bend at the loop's far end, going north.
+    expect(lon).toBeCloseTo(24.001, 5)
+    expect(lat).toBeGreaterThan(57.00005)
+    expect(positionAt(fix, 30_000)).toEqual([24.0002, 57.0005])
+  })
+
+  it('follows the bends of the way it went, from the stretch it is on, never back to its start', () => {
+    // The way bends north at 24.001: drawn already past the bend, it goes on from there.
+    const way = wayFrom([24.001, 57.0002], [[24, 57], [24.001, 57], [24.001, 57.001]], [24.001, 57.001])
+    expect(way).toEqual([[24.001, 57.0002], [24.001, 57.001]])
+    // Not yet at the bend: it goes round it, not across.
+    expect(wayFrom([24.0005, 57], [[24, 57], [24.001, 57], [24.001, 57.001]], [24.001, 57.001])).toEqual([[24.0005, 57], [24.001, 57], [24.001, 57.001]])
   })
 })

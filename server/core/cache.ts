@@ -7,6 +7,8 @@ import { type FetchLike, UpstreamError, createUpstream } from './upstream'
 
 const DEFAULT_TIMEOUT_MS = 8000
 const MAX_BACKOFF_MS = 5 * 60 * 1000
+/** How many filtered copies of one snapshot are kept: past this, a rarer filter is worked out on each request. */
+const MAX_DERIVED = 32
 
 /** One successful refresh, serialised once and shared by every request until the next one. */
 export class Snapshot {
@@ -18,9 +20,12 @@ export class Snapshot {
   readonly json: Buffer
   private br?: Buffer
   private gzip?: Buffer
+  private readonly id: FeedId
+  private derivedCopies?: Map<string, Snapshot>
 
   constructor(id: FeedId, payload: FeedPayload, updatedAt: number, count: number) {
     const body: FeedBody = { id, updatedAt, payload }
+    this.id = id
     this.updatedAt = updatedAt
     this.count = count
     this.payload = payload
@@ -40,6 +45,21 @@ export class Snapshot {
       return { body: this.gzip, encoding: 'gzip' }
     }
     return { body: this.json, encoding: null }
+  }
+
+  /**
+   * A copy of this snapshot cut down by `make` (the transit feed's ?pick=), made once per key and
+   * snapshot, with its own ETag, so a client polling the same filter still gets its 304s.
+   */
+  derived(key: string, make: (payload: FeedPayload) => FeedPayload): Snapshot {
+    const copies = (this.derivedCopies ??= new Map())
+    let copy = copies.get(key)
+    if (!copy) {
+      const payload = make(this.payload)
+      copy = new Snapshot(this.id, payload, this.updatedAt, countOf(payload))
+      if (copies.size < MAX_DERIVED) copies.set(key, copy)
+    }
+    return copy
   }
 }
 

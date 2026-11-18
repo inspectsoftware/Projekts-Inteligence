@@ -16,7 +16,10 @@ const COUNTRIES: readonly (readonly [TvCountry, string])[] = [
 /** Channels under a heading each. */
 export type ChannelGroups = readonly (readonly [heading: string, channels: readonly TvChannel[]])[]
 
-const BY_COUNTRY: ChannelGroups = COUNTRIES.map(([country, name]) => [name, TV_CHANNELS.filter((channel) => channel.country === country)])
+/** The channels under their countries, of the countries in `shown` (all of them unless said). */
+const byCountry = (shown: readonly TvCountry[] = COUNTRIES.map(([country]) => country)): ChannelGroups =>
+  COUNTRIES.filter(([country]) => shown.includes(country)).map(([country, name]) => [name, TV_CHANNELS.filter((channel) => channel.country === country)])
+
 
 const TIME = new Intl.DateTimeFormat(locale, { timeZone: BALTIC_TIME, hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -62,11 +65,14 @@ const ROW = 'flex w-full items-center gap-1.5 px-1.5 py-1 text-left text-[11px] 
 export function ChannelRail({
   lookups,
   selected,
-  groups = BY_COUNTRY,
+  countries,
+  groups = byCountry(countries),
   wide = false,
 }: {
   lookups: ReadonlyMap<string, TvNow>
   selected: string | undefined
+  /** The countries to list, when `groups` is not given. */
+  countries?: readonly TvCountry[]
   groups?: ChannelGroups
   wide?: boolean
 }) {
@@ -113,6 +119,7 @@ export function ChannelRail({
       aria-label={t('Channels')}
       className={`order-first min-h-0 w-[40%] ${wide ? 'max-w-64' : 'max-w-44'} shrink-0 overflow-y-auto border-r border-line p-2 max-md:portrait:order-none max-md:portrait:w-auto max-md:portrait:max-w-none max-md:portrait:flex-1 max-md:portrait:border-t max-md:portrait:border-r-0`}
     >
+      {groups.length === 0 && <p className="p-1 font-sans text-xs text-fg-mute">{t('No country chosen: pick one or more above')}</p>}
       {groups.map(([heading, channels]) => (
         <section key={heading} className="mb-2 last:mb-0">
           <SectionTitle>{heading}</SectionTitle>

@@ -1,6 +1,8 @@
 import type { Color } from '@deck.gl/core'
 import { IconLayer, TextLayer } from '@deck.gl/layers'
 import type { Train } from '../../shared/adapters/trains'
+import { trainShown } from '../../shared/transitPick'
+import { regionsOf, useLayers } from '../state/layers'
 import type { Entity } from '../../shared/entity'
 import { t } from '../i18n'
 import { formatLat, formatLon } from '../lib/coords'
@@ -55,7 +57,12 @@ function describe(entity: Entity, now: number): InspectorModel {
     subtitle: props.route ?? undefined,
     badges,
     rows,
-    links: props.operator === 'elron' ? [{ label: 'elron.ee', href: 'https://elron.ee/' }] : [{ label: t('Vivi live map'), href: 'https://trainmap.vivi.lv' }],
+    links:
+      props.operator === 'elron'
+        ? [{ label: 'elron.ee', href: 'https://elron.ee/' }]
+        : props.operator === 'ltg'
+          ? [{ label: 'ltglink.lt', href: 'https://ltglink.lt/' }]
+          : [{ label: t('Vivi live map'), href: 'https://trainmap.vivi.lv' }],
   }
 }
 
@@ -63,7 +70,7 @@ export const trainsLayer: LayerDef = {
   id: 'trains',
   group: 'land',
   label: t('Trains'),
-  hint: t('Passenger trains in service in Latvia and Estonia, from the operators’ own live maps'),
+  hint: t('Passenger trains in service in Latvia, Lithuania and Estonia: from the operators’ own live maps, Lithuania’s by the timetable'),
   defaultOn: true,
   swatch: '#7cffb2',
   feeds: ['trains'],
@@ -80,7 +87,9 @@ export const trainsLayer: LayerDef = {
     // Further out, each is its pin (layers/pins.ts) instead.
     const flat = zoom >= PIN_ZOOM && !vehiclesIn3d(zoom, pitch)
     // As buses are: not drawn with a whole country on screen, bar the one picked.
-    const all = getEntities('trains') as Train[]
+    // And only the trains of the countries ticked (the menu's Transport).
+    const regions = regionsOf(useLayers.getState().modeRegion, 'train')
+    const all = (getEntities('trains') as Train[]).filter((train) => trainShown(train, regions) || train.id === selectedId)
     const data = zoom < CITY_ZOOM ? all.filter((train) => train.id === selectedId) : all
     const { canvas, mapping } = getIconAtlas()
     const iconAtlas = canvas as unknown as string

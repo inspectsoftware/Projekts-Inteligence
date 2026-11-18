@@ -4,6 +4,7 @@ import { lazy } from 'react'
 export const CctvWindow = lazy(() => import('./CctvWindow').then((m) => ({ default: m.CctvWindow })))
 export const ChatWindow = lazy(() => import('./ChatWindow').then((m) => ({ default: m.ChatWindow })))
 export const CountryWindow = lazy(() => import('./CountryWindow').then((m) => ({ default: m.CountryWindow })))
+export const DealsWindow = lazy(() => import('./DealsWindow').then((m) => ({ default: m.DealsWindow })))
 export const DisplayWindow = lazy(() => import('./DisplayWindow').then((m) => ({ default: m.DisplayWindow })))
 export const IntelWindow = lazy(() => import('./IntelWindow').then((m) => ({ default: m.IntelWindow })))
 export const MilitaryWindow = lazy(() => import('./MilitaryWindow').then((m) => ({ default: m.MilitaryWindow })))

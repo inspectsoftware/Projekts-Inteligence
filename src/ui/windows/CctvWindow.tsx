@@ -1,31 +1,30 @@
 import { useMemo, useRef, useState } from 'react'
 import { lvRoadCams } from '../../../shared/adapters/cams'
 import type { Camera } from '../../../shared/adapters/roads'
-import type { CamCountry } from '../../../shared/feeds'
 import { t } from '../../i18n'
 import { useFeed } from '../../runtime/useFeed'
 import { useFeeds } from '../../state/feeds'
-import { Segmented } from '../kit'
+import { CountryPicker, Segmented } from '../kit'
 import { CamTile } from './cctv/CamTile'
 import { CamView } from './cctv/CamView'
 import { useInView } from './cctv/hooks'
-import { pickCams } from './cctv/pick'
+import { type CamKind, pickCams } from './cctv/pick'
 import { useCctv } from './cctv/store'
 
 /** The most pictures the grid ever loads and renews at once, however many cameras a filter lets through. */
 const PAGE = 24
 
-const SETS = [
+const SETS: readonly { id: CamKind; label: string; hint: string }[] = [
+  { id: 'all', label: t('All cameras'), hint: t('Views and road cameras together') },
   { id: 'views', label: t('Views'), hint: t('City, port and landscape cameras') },
   { id: 'roads', label: t('Roads'), hint: t('Roadside and junction cameras, several hundred of them') },
-] as const
+]
 
-const COUNTRIES: readonly { id: CamCountry | 'all'; label: string; hint: string }[] = [
-  { id: 'all', label: t('All'), hint: t('All three countries') },
+const COUNTRIES = [
   { id: 'LV', label: 'LV', hint: t('Latvia') },
   { id: 'EE', label: 'EE', hint: t('Estonia') },
   { id: 'LT', label: 'LT', hint: t('Lithuania') },
-]
+] as const
 
 const PAGER_BUTTON = 'px-1 text-fg-dim transition-colors hover:text-accent disabled:opacity-40 disabled:hover:text-fg-dim'
 
@@ -34,8 +33,8 @@ function Cameras() {
   // Latvia's state road cameras have a feed and a map layer of their own; here they join the other road cameras.
   const lvRoads = useFeed('cameras', 'entities')?.entities
   const failed = useFeeds((s) => s.feeds.cams?.status === 'error')
-  const roads = useCctv((s) => s.roads)
-  const country = useCctv((s) => s.country)
+  const kind = useCctv((s) => s.kind)
+  const countries = useCctv((s) => s.countries)
   const query = useCctv((s) => s.query)
   const page = useCctv((s) => s.page)
   const openId = useCctv((s) => s.openId)
@@ -45,7 +44,7 @@ function Cameras() {
   const back = useCctv((s) => s.back)
 
   const all = useMemo(() => [...(cams ?? []), ...lvRoadCams((lvRoads ?? []) as Camera[])], [cams, lvRoads])
-  const shown = useMemo(() => pickCams(all, { roads, country, query }), [all, roads, country, query])
+  const shown = useMemo(() => pickCams(all, { kind, countries, query }), [all, kind, countries, query])
   const listed = openId ? all.find((cam) => cam.id === openId) : undefined
   // A camera drops out of the list for a minute whenever its lookup fails. The one being watched stays as it was.
   const [last, setLast] = useState(listed)
@@ -55,7 +54,7 @@ function Cameras() {
   if (!cams) {
     return <p className="p-3 text-[11px] text-fg-mute">{failed ? t('The cameras cannot be reached right now') : t('Finding the cameras that are live')}</p>
   }
-  if (large) return <CamView cam={large} />
+  if (large) return <CamView cam={large} list={shown} />
   if (openId) {
     // Remembered from last time and not listed now. Said so: a grid here would turn into this camera, unasked, once it is back.
     return (
@@ -74,12 +73,12 @@ function Cameras() {
   return (
     <>
       <div className="grid shrink-0 gap-1.5 border-b border-line p-2">
-        <div className="flex gap-1.5">
-          <div className="min-w-0 flex-1">
-            <Segmented label={t('Kind of camera')} value={roads ? 'roads' : 'views'} options={SETS} onChange={(id) => setFilter({ roads: id === 'roads' })} />
+        <div className="flex flex-wrap gap-1.5">
+          <div className="min-w-48 flex-1">
+            <Segmented label={t('Kind of camera')} value={kind} options={SETS} onChange={(id) => setFilter({ kind: id })} />
           </div>
-          <div className="min-w-0 flex-[1.6]">
-            <Segmented label={t('Country')} value={country} options={COUNTRIES} onChange={(id) => setFilter({ country: id })} />
+          <div className="min-w-48 flex-[1.3]">
+            <CountryPicker label={t('Country')} value={countries} options={COUNTRIES} allHint={t('All three countries')} onChange={(next) => setFilter({ countries: next })} />
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -100,7 +99,7 @@ function Cameras() {
       </div>
 
       {shown.length === 0 ? (
-        <p className="p-3 text-[11px] text-fg-mute">{t('No camera matches')}</p>
+        <p className="p-3 text-[11px] text-fg-mute">{countries.length === 0 ? t('No country chosen: pick one or more above') : t('No camera matches')}</p>
       ) : (
         // In a floating window the tiles grow with the window: each is at least 30% of the grid's
         // width and 80% of its height, so a bigger window shows bigger pictures, three abreast,
@@ -109,7 +108,7 @@ function Cameras() {
         <div className="flex min-h-0 flex-1 flex-col md:@container-size">
           {/* A new page starts scrolled to its top. */}
           <ul
-            key={`${roads}|${at}`}
+            key={`${kind}|${at}`}
             className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] content-start gap-1 overflow-y-auto p-1 md:grid-cols-[repeat(auto-fill,minmax(max(8rem,min(30%,80cqb)),1fr))]"
           >
             {shown.slice(at * PAGE, (at + 1) * PAGE).map((cam) => (

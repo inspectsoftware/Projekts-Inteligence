@@ -7,6 +7,7 @@ import { History } from './core/history'
 import { FEEDS, type FeedRegistry } from './feeds/registry'
 import { proxyHops, rateLimit } from './http/ratelimit'
 import type { Room } from './http/room'
+import type { CommunityStore } from './community/store'
 import { apiRoutes } from './http/routes'
 import { securityHeaders } from './http/security'
 import { mountClient, mountTiles } from './http/static'
@@ -20,6 +21,8 @@ export interface AppOptions {
   cache?: FeedCache
   env?: NodeJS.ProcessEnv
   room?: Room
+  /** The store of deals visitors add, or how to open it. Overridable for tests. */
+  community?: CommunityStore | (() => Promise<CommunityStore>)
   /** API requests allowed per client address per minute. An open tab makes about forty. */
   requestsPerMinute?: number
   /** Taken down on purpose: every page and API call answers 503, and nothing behind them runs. */
@@ -57,6 +60,7 @@ export function createApp(options: AppOptions = {}): Hono {
       history,
       env,
       room: options.room,
+      community: options.community,
     }),
   )
   mountTiles(app, findTilesDir(env))

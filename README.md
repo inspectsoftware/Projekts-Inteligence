@@ -38,6 +38,18 @@ after two weeks.
   country; **Alerts** collects warnings; **Mil** follows military aircraft, warships, airspace and
   sea warnings, and military sites; the **Politics** page gathers parliament, government and party
   news and video.
+- **Find deals.** **Deals** lists discounts in shops of Latvia, Lithuania and Estonia, searched by
+  product or shop ("sokolade" finds "Šokolāde"), by country or by the part of the map in view, and
+  sorted by the biggest discount, the newest or the ones ending soon. Shops with deals carry an
+  orange dot on the map. Click a shop's name on the map close in (zoom 16 and more) and **Add a deal
+  here**: visitors add what they see on the shelf, with the price, the old price and until when it
+  runs. See [where the data could come from](#deals-where-the-data-could-come-from).
+- **Rate and review places.** The card of a café, shop, museum or landmark (clicked on the map, or
+  found with a right-click "what is here") shows its average of one to five stars, how many gave
+  each, and what visitors wrote. Anyone can add a review under a nickname, one per place, and
+  change it later. A venue keeps its reviews together whether it was clicked as a map label, an
+  OpenStreetMap answer or a Wikidata landmark: a key we have not seen goes to a place of the same
+  name within 75 m.
 - **Watch and listen.** Live television from the publishers' own players, officially published
   live cameras across the Baltic, and radio from around the world.
 - **Wind it back.** **Rewind** in the taskbar winds the aircraft, ships and GPS interference back
@@ -79,6 +91,8 @@ Requires Node 22 or newer. Everything works without configuration; a few optiona
 | `STREETS_BUILDER`      | `photo` draws the streets with the prototype that also reads the LĢIA orthophoto (Latvia only); unset, by the rules alone |
 | `STREETS_PAINT`        | `1` fits the islands where roads part and join to the white lines on the LĢIA orthophoto (Latvia; off by default, still being tuned) |
 | `ROADS_DIR`            | Where the roads the streets are drawn lane by lane from are (`scripts/extract-roads.mjs`). Default `roads/` at the project's root |
+| `ROADS_PHOTO_DIR`      | Where the roads' photo fits are (`npm run roads:photo-fit`). Default `roads/photo/` |
+| `STREETS_FITS`         | `0` draws the streets without the photo fits; on by default wherever they have been made |
 
 ### Deploying
 
@@ -87,6 +101,12 @@ that serves both the API and the client, started with `npm start`. Any Node 22 h
 live site runs as a Hostinger Node.js web app (type Hono, branch `main`, entry file
 `dist/index.js`), which builds and restarts on every push. `GET /api/health` reports the running
 commit.
+
+The deals and reviews visitors add are kept in one SQLite file, `community.sqlite` in `DATA_DIR` (Node's own
+`node:sqlite`, so Node 22.13 or newer; on an older Node only the deals and reviews answer 503). By default that
+is `data/` in the project, which a deploy that rebuilds the app's folder may wipe: in hPanel set
+`DATA_DIR` to a folder outside the deploy directory, and back that folder up now and then.
+`COMMUNITY_DISABLED=1` shuts the deals and reviews without a deploy.
 
 ### Our own map and the navigator
 
@@ -136,6 +156,59 @@ show.
 ```bash
 node scripts/extract-roads.mjs   # roads/, ~110 MB in 5 km squares, ~7 min; after build-tiles
 ```
+
+#### Photo fits
+
+In Latvia the roads are also put where the LĢIA orthophoto shows their paint: each piece of road
+(junction to junction) moved onto the lane lines painted on it, and its lanes made as wide as they are
+painted. This is measured ahead of time, not as a tile is asked for: `npm run roads:photo-fit`
+(`scripts/roads/photo-fit.ts`) fetches the photo along the roads (zoom 19, about 30 cm; the service's
+zoom 20 is the same picture made larger), reads the paint off it and keeps what it found, piece by
+piece, in `roads/photo/15/<x>-<y>.json.gz` (each piece in the z15 tile its middle is in). The server
+puts those on as it builds a tile and never reads the photo itself. A tile's version (its cache file
+and ETag) takes in the fit files round it, so new fits reach the browser by themselves, as soon as a
+run writes them, and a run over one town leaves every other tile's cache alone. `roads/photo/meta.json`
+says, for people, when the fits were last added to and which areas are done.
+Only fits the photo is sure of are used (the 30 m stretches of a piece agree within 0.3 m, and a
+road with several lanes is moved at most half a lane, since a whole lane out would fit its lines as
+well); a lane width is changed only where the pieces it runs on into get the same, so kerbs never step.
+The road gate (`node scripts/.cache/roads/gate.cjs`, `scripts/roads/audit.mjs` with the fits on,
+`NO_FITS=1` without) must come out no worse with them than without.
+
+```bash
+npm run roads:photo-fit -- --area spots    # the bench's places, central Daugavpils and Liepāja: ~2 min
+npm run roads:photo-fit -- --area riga     # Rīga, motorway to residential: 20 min (68,000 photo tiles)
+npm run roads:photo-fit -- --area towns    # Daugavpils, Liepāja, Jelgava, Ventspils, Jūrmala, Rēzekne,
+                                           # Valmiera, Jēkabpils, Ogre: 22 min (90,000)
+npm run roads:photo-fit -- --area latvia   # the rest of the country, main roads (motorway to secondary)
+                                           # out of town: not run yet: about a million photo tiles, ~5 h
+npm run roads:photo-fit -- --bbox 24.0,56.9,24.2,57.0   # any box
+```
+
+A run goes from the middle of its area out, at most 8 photo tiles asked at once (a free public
+service: it waits half a minute when the service says it is busy, and tries a tile three times), and
+can be stopped and started again: `roads/photo/progress.json` holds the tiles done and those whose
+photo could not all be had, which are tried again (`--redo` measures done ones again, from the photo
+kept). The fits themselves take a few megabytes; the photo tiles, about 7 KB each, are kept in the
+cache folder (`ortho/`) for Rīga and the towns (about 1.2 GB) and dropped as it goes for `latvia`
+(`--keep-photo` keeps them: some 9 GB). A log goes to `scripts/.cache/roads/photo-fit.log`.
+`roads/photo/` is not in git: deploy it with `roads/` (a server without it draws the roads by the
+rules alone). It outlives `extract-roads`, which only rebuilds `roads/12/`; a piece OSM has since
+redrawn is no longer matched, and goes by the rules.
+
+### Firs, power lines and bridges in 3D
+
+Close in, three more things stand in 3D, all read from our own tiles. Conifers (`leaf_type=needleleaved`,
+or a pine, spruce or other conifer by genus, species or name) are drawn as tiered firs, the others as
+round trees, and from zoom 16 the woods within about 700 m are filled with trees, the same ones every
+time, firs as many as the forest's leaf type says (55% where it says nothing), kept off the roads, tracks and houses inside them (`src/map/osmTrees.ts`).
+From zoom 15 pylons stand as lattice towers with their arms, from zoom 16 poles too, and the wires
+are strung between them, sagging, as many as the line's `cables` says (`3;3` is six; else three a circuit by `circuits`), two circuits mapped as two lines on one row of towers each on its own arms, drawn as soft ribbons a pixel
+or so wide that never stair-step (`src/map/power.ts`). From zoom 16 bridges have their deck's sides,
+parapets or railings and piers down to the ground or the water; the streets' lanes on a bridge stay
+as painted, the bridge being built downwards from them (`src/map/bridges.ts`). None is lifted onto
+the relief, and in Sat 3D, where Rīga's photographed model shows its own bridges and trees, they give
+way to it. These need tiles built after November 2026 (`node scripts/build-tiles.mjs`).
 
 ### Prototype: streets fitted to the aerial photo
 
@@ -189,17 +262,19 @@ Every source, with the attribution its licence requires.
 | What                           | Source                                                                                        | Licence / terms                                 |
 | ------------------------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | Vector basemap and its 3D buildings | [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, © OpenStreetMap contributors          | ODbL (data)                                     |
+| 3D firs, power pylons and wires, bridges | [OpenStreetMap](https://www.openstreetmap.org/copyright): `natural=tree` (leaf_type, genus, species, taxon), forests' leaf_type, `power=tower/pole/portal/line/minor_line` (cables, circuits, voltage), and the bridge and layer tags of roads and railways; from our own tiles (`scripts/tiles/baltic.yml`, built from Geofabrik's extracts) | ODbL, © OpenStreetMap contributors |
 | Satellite mosaic               | [Sentinel-2 cloudless 2025](https://s2maps.eu) by EOX (Contains modified Copernicus Sentinel data 2025). 10 m per pixel; the whole satellite view up to zoom 13 and everything outside the orthophotos beyond it | CC BY-NC-SA 4.0 |
 | Orthophotos, other countries   | Open national air photos, shown from zoom 13 inside each country: USA ([USGS](https://www.usgs.gov/programs/national-geospatial-program/national-map), to about 1 m), Japan ([GSI](https://maps.gsi.go.jp/development/ichiran.html)), Spain ([PNOA, IGN](https://pnoa.ign.es)), France ([IGN](https://geoservices.ign.fr)), the Netherlands ([PDOK](https://www.pdok.nl)), Luxembourg ([ACT](https://data.public.lu)), Switzerland ([swisstopo](https://www.swisstopo.admin.ch)), Austria ([basemap.at](https://basemap.at)), Czechia ([ČÚZK](https://geoportal.cuzk.cz)) and Poland ([GUGiK](https://www.geoportal.gov.pl)). Fetched by the browser, keyless | Public domain (USA), CC0 (Luxembourg), Licence Ouverte 2.0 (France), CC BY 4.0 (Spain, Netherlands, Austria), open with credit (the rest). |
 | Time zones                     | [Natural Earth](https://www.naturalearthdata.com) 1:10m time zones, simplified. Standard offsets as drawn in 2012: the lines do not move with daylight saving, and a few countries have changed zone since | Public domain |
 | 3D relief                      | Elevation tiles from [Mapterhorn](https://mapterhorn.com/attribution) (Copernicus GLO-30 and national surveys), fetched while the 3D button is on, and under the city models below to stand their buildings, and Rīga's photographed model, on the street | Open data, credit required |
-| Orthophoto, Latvia             | Ortofoto © Latvijas Ģeotelpiskās informācijas aģentūra (LĢIA), serviss: [LVM GEO](https://www.lvmgeo.lv/dati/tabmenu-two/brivpieejas-wms-wfs-servisi) (the `Orto_LKS` mosaic, 0.25 m per pixel). Shown from zoom 13 and cut to the national border in the browser, because the service is opaque white outside it | LVM GEO's free-access service (fees none, access constraints none); LĢIA gives cycle 7 under Creative Commons 4.0, credit required |
+| Orthophoto, Latvia             | Ortofoto © Latvijas Ģeotelpiskās informācijas aģentūra (LĢIA), serviss: [LVM GEO](https://www.lvmgeo.lv/dati/tabmenu-two/brivpieejas-wms-wfs-servisi) (the `Orto_LKS` mosaic, 0.25 m per pixel). Shown from zoom 13 and cut to the national border in the browser, because the service is opaque white outside it. The server also reads it, ahead of time, to put the roads on their paint (see Road fits below) | LVM GEO's free-access service (fees none, access constraints none); LĢIA gives cycle 7 under Creative Commons 4.0, credit required |
 | Orthophoto, Estonia            | Maa- ja Ruumiameti ortofoto 2026: the `foto` tiles of [Maa- ja Ruumiamet](https://geoportaal.maaamet.ee/est/teenused/wms-wfs-wcs-teenused/maa-ameti-kaarditeenuste-kasutustingimused-p24.html), about 0.3 m per pixel, from zoom 13. The navy the service fills the edge of its coverage with is taken out in the browser | Free for any lawful use; the data, its age and the agency must be named; bulk caching discouraged |
 | Orthophoto, Lithuania (switched off) | ORT10LT © Nacionalinė žemės tarnyba, © [geoportal.lt](https://www.geoportal.lt) © SSVA. Built but switched off: the service asks to be told by email before it is used in another system | Data CC BY 4.0; the service asks to be told by email before it is used in another system |
 | Daily imagery, night lights    | NASA EOSDIS GIBS (VIIRS, about 250 m and 500 m per pixel)                                     | Free to use with acknowledgement                |
 | Aircraft                       | Within 250 nm of Latvia, every 10 s: [adsb.lol](https://www.adsb.lol) first, [adsb.fi](https://adsb.fi) as fallback. Military aircraft across the wider region, every 30 s: the `/v2/mil` lists of both, merged (the newer position of the two, the airframe description from adsb.fi) | adsb.lol: ODbL 1.0. adsb.fi: personal, non-commercial use, named with a link to its home page, at most 1 request a second |
 | Military aircraft roles        | A table of ICAO type designators in `shared/data/aircraftRoles.ts`, checked against the tar1090 aircraft database (which is not redistributed here). King Airs, Challengers and Globals are told apart by the airframe description adsb.fi sends | Our own table |
 | Trains                         | [Vivi live train map](https://trainmap.vivi.lv) (the operator's public map feed)               | No published terms; used lightly                |
+| Trains, Lithuania              | Where [LTG Link](https://ltglink.lt)'s timetable puts each train now, marked as estimated: LTG Link publishes no live positions (checked on 2026-11-18: not in VINTRA's GTFS-RT at visimarsrutai.lt, stops.lt has no train file, its own site only a route map). The timetable as [Transitous](https://transitous.org) builds it (`jbb.ghsq.de/gtfs/lt-ltglink.gtfs.zip`, by Jonah Brüchert) | Lines and stations © OpenStreetMap contributors, ODbL, as the file says; the times are LTG Link's public timetable, no licence stated |
 | Satellites                     | Orbital elements from [CelesTrak](https://celestrak.org), propagated in the browser            | Free; fetched at most every 2 h                 |
 | GPS interference               | Worked out from the aircraft feed's own integrity reports, per H3 cell                         | As the aircraft feed                            |
 | Weather warnings               | LVĢMC via [MeteoAlarm](https://meteoalarm.org)                                                 | Attribution required; may lag the official site |
@@ -237,6 +312,7 @@ Every source, with the attribution its licence requires.
 | Armed conflict events          | [UCDP Candidate Events Dataset](https://ucdp.uu.se), the latest monthly release, about a month behind. Needs `UCDP_TOKEN`. Not yet tested against the live service | Free with a token; cite UCDP and the release |
 | Public alerts                  | No Baltic state publishes a machine-readable alert feed and Latvia has no AMBER Alert system. The window lists the weather service's orange and red warnings, and headlines of the news feeds above picked by keyword: warnings to the public, and appeals to find missing people | As the news and weather rows |
 | Public transport, Tallinn and Vilnius | Vehicle position files of [Tallinna Transport](https://transport.tallinn.ee) and [stops.lt](https://www.stops.lt/vilnius/) | Tallinn: city open data, free use. Vilnius: no published terms; used lightly |
+| Public transport, other Lithuanian networks and minibuses | stops.lt's position files of Kaunas, Klaipėda, Panevėžys, Alytus, Druskininkai, Tauragė and BBus (`stops.lt/LVA`); Kaunas district, Birštonas and other districts' buses from VINTRA through [pieturas.lv](https://gsvalbe.id.lv/pieturas/avoti.html); their timetables from stops.lt and [VINTRA](https://visimarsrutai.lt/gtfs/). A vehicle on a route the timetable marks as a minibus route (Klaipėda's M6 and M8, Šiauliai's P lines) is shown as a minibus | stops.lt: no published terms; used lightly. pieturas.lv: free with a reference to pieturas.lv or gsvalbe.id.lv |
 | Public transport, Rīga         | Routes, stops and the timetable of [Rīgas satiksme](https://data.gov.lv/dati/lv/dataset/marsrutu-saraksti-rigas-satiksme-sabiedriskajam-transportam), baked from its monthly GTFS file. Scheduled times only: the operator publishes no vehicle positions, and its own planner reads them from an endpoint closed to other sites, which is left alone | CC0 1.0 |
 | Radiation                      | EURDEP network, via [BfS](https://odlinfo.bfs.de) open data                                    | Free to use with acknowledgement                |
 | River and coastal gauges       | [LVĢMC](https://videscentrs.lvgmc.lv) hydrology files                                          | No published terms; cached, read every 15 min   |
@@ -246,16 +322,63 @@ Every source, with the attribution its licence requires.
 | 3D city, Rīga, photographed    | The [photorealistic 3D model of Rīga](https://www.lgia.gov.lv/en/rigas-pilsetas-teritorijas-fotorealistiskie-3-dimensiju-modela-dati) by Latvijas Ģeotelpiskās informācijas aģentūra (LĢIA), from its spring 2021 air photos (about 7 cm per pixel), as GEO RĪGA streams it in 128 blocks ([web scene](https://www.arcgis.com/home/item.html?id=63cd8006b9194bd59577faec2ed04591) "RĪGAS REALITĀTES MODELIS"). Drawn in Sat 3D only and fetched by the browser from the city's public ArcGIS scene services, only while zoomed into Rīga; the blocks are listed by `scripts/bake-city-3d.mjs` | © Latvijas Ģeotelpiskās informācijas aģentūra, 2021, the credit each block carries. LĢIA's catalogue record for the model (GeoLatvija) gives it as free data under its open data licence, CC BY 4.0; the streamed blocks name no licence of their own |
 | 3D city, Rīga's centre, photographed | The city's own "realitātes modelis" of its centre (about 59 km²: Vecrīga, Centrs, Ķīpsala, Skanste, Mežaparks and more), from aerial photography (by helicopter in 2022) and laser scanning since 2022 (about 1–2 cm per pixel), as GEO RĪGA streams it in its [web scene](https://www.arcgis.com/home/item.html?id=0f550060386a435da391357ccf89d269). Drawn in Sat 3D in place of LĢIA's model where both are, cut where the scene cuts its blocks, and where two of its blocks overlap; the underground blocks, two coarser patches and one block in a coordinate system the browser does not read are left out. Listed by `scripts/bake-city-3d.mjs` | CC BY 4.0, credit to Rīgas valstspilsētas pašvaldība (GEO RĪGA): GEO RĪGA gives its [open data](https://georiga.eu/atvertie-dati/) under CC BY 4.0 and lists the 2022 model among them; the blocks photographed since are published in the same scene, and the streamed blocks name no licence of their own |
 | Road checks, Rīga, top-down photo | The two photographed 3D models of Rīga above, laid flat straight down by `server/streets/rigaPhoto.mjs` into a true orthophoto (4 cm per pixel by default; the city's centre model where it has faces, LĢIA's elsewhere), for checking and fitting the lane builder's roads. Never shown on the map; fetched by the server only for the places checked, and kept in its cache folder. GEO RĪGA's own 2022 orthophoto of the historic centre (2 cm, [open data](https://georiga.eu/atvertie-dati/lidar-punktu-makonis/), sheets of about 1 GB with no overviews) was used once by hand for `georiga-traced.json` | As the two rows above: CC BY 4.0, credit "Rīgas valstspilsētas pašvaldība (GEO RĪGA)" and "© Latvijas Ģeotelpiskās informācijas aģentūra, 2021" |
+| Road fits, Latvia | The LĢIA orthophoto above, zoom 19 tiles along the roads, read by `npm run roads:photo-fit` for where the lane lines are painted; only the shifts and lane widths it finds are kept (`roads/photo/`), never the photo, and nothing of it is shown on the map. No Google, Yandex or 2GIS data | As the orthophoto row: Creative Commons 4.0, credit "© Latvijas Ģeotelpiskās informācijas aģentūra" |
 | 3D city, Estonia               | The whole country's LOD2 buildings with their ETAK attributes, by Maa- ja Ruumiamet (Hooned LOD2, last updated 18.03.2025), from the Land Board's public ArcGIS scene service in its copy in degrees. Fetched by the browser only while zoomed in; its leaves are indexed by `scripts/bake-city-3d.mjs` | [Maa- ja Ruumiameti avaandmete litsents](https://geoportaal.maaruum.ee/opendata-licence), credit "Maa- ja Ruumiamet, Hooned LOD2, 18.03.2025" |
 | 3D city, Hamburg               | The city's LoD2 buildings (as of 04.2021), from Esri Deutschland's public copy on ArcGIS Online ([item](https://www.arcgis.com/home/item.html?id=943049b99a9d45a1a0b526939c9b9b38)) | [Datenlizenz Deutschland – Namensnennung 2.0](https://www.govdata.de/dl-de/by-2-0), credit "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)" |
 | 3D city, Berlin                | The city's LoD2 buildings (as of 04.2022), from Esri Deutschland's public copy on ArcGIS Online ([item](https://www.arcgis.com/home/item.html?id=50e8049abb5841dcb3c113210b2109fb)) | [Datenlizenz Deutschland – Namensnennung 2.0](https://www.govdata.de/dl-de/by-2-0), credit "Geoportal Berlin / 3D-Gebäudemodelle im Level of Detail 2 (LoD 2)" |
 | 3D city, Zürich                | Stadt Zürich's LOD2 buildings, from a public copy by Esri's 3D team on ArcGIS Online ([item](https://www.arcgis.com/home/item.html?id=7b79c3c2140049bb95283868e5c3b32f)) | [CC0](https://opendefinition.org/licenses/cc-zero/), no credit required; source "Stadt Zürich" ([geodata](https://www.stadt-zuerich.ch/geodaten)) |
+| Deals and reviews              | Added by visitors, kept on our server (`DATA_DIR/community.sqlite`). No addresses or browser ids are stored, only salted fingerprints of them; a deal or review reported from three different addresses is hidden | Visitors' own words; the site owner may delete any |
+| Deals, imported (off by default) | [Open Prices](https://prices.openfoodfacts.org) by Open Food Facts: discounted shelf prices seen in the last week around eight Baltic towns, every six hours, with `OPEN_PRICES_IMPORT=1`. No product photos are shown | [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), credit "Open Prices, Open Food Facts"; share-alike applies to the database |
 | 3D buildings, worldwide        | [Overture Maps](https://docs.overturemaps.org/attribution/) buildings, used for footprints, heights and roof shapes near the camera worldwide | ODbL, credit "© OpenStreetMap contributors, © Overture Maps Foundation" |
 Baked data in `public/data/` and `shared/data/` is rebuilt by hand with the scripts in `scripts/`
 (boundaries, OpenStreetMap features, the navy list and Latvian waters, military sites and sea
 exercise areas, Latvian airspace for each AIP cycle, Rīga's routes and timetable each month, and
 the 3D city catalogue), never as part of the build. The country figures in
 `shared/data/countries.json` were collected by hand on 6 October 2026.
+
+### Deals: where the data could come from
+
+Checked in November 2026. No shop in the three countries publishes its offers under a licence that
+lets them be reused, so the deals start empty and grow with what visitors add.
+
+- **Latvia, official (the next step for the owner).** Since 1 December 2025 the retailers with a
+  turnover above EUR 400 million (Rimi, Lidl, Maxima) send the Central Statistical Bureau (CSP) their
+  daily prices for the basic food basket: the price, the discount price, the loyalty-card price, the
+  discount period and the shops' addresses. Under the Cabinet Regulation at
+  [likumi.lv/ta/id/362598](https://likumi.lv/ta/id/362598) (paragraph 6), CSP hands the dataset
+  unaltered to anyone who asks for it officially, on condition that it is shown to consumers free of
+  charge and without restriction ([Ministry of Economics](https://www.em.gov.lv/en/article/1-december-developers-price-comparison-tools-will-be-able-access-data-central-statistical-bureau-csb)).
+  This is the one legitimate source of the retailers' own deals. It needs an official request from
+  the site's owner to CSP, and covers Latvia and the basket's groups only. No importer is built
+  until the file's format is known.
+- **Open Prices** ([prices.openfoodfacts.org](https://prices.openfoodfacts.org)): shelf prices
+  photographed by Open Food Facts' volunteers, with the shop linked to OpenStreetMap; ODbL, a free
+  API with no key. Sparse here: about 250 prices within 30 km of Rīga, 180 around Tallinn and a
+  handful around Vilnius, and no discounted price since 1 October 2026. Built as an optional import
+  (`OPEN_PRICES_IMPORT=1`, `server/community/openPrices.ts`). Its country filter is ignored by
+  the API, so it is asked around each town by distance.
+- **The retailers' own sites** (rimi.lv, maxima.lv, lidl.lv, barbora.lv, selver.ee,
+  prismamarket.ee, iki.lt, norfa.lt) and the commercial price aggregators (letapartika.lv,
+  cenudepo.lv, visibukleti.lv, pricer.lt and the like): their robots.txt mostly lets the offer pages
+  be crawled, but none grants a licence to reuse its prices, and a compiled catalogue is protected
+  by the EU database right. Not scraped; usable only with a shop's written permission.
+- **Lithuania and Estonia:** no public retail price dataset or retailer API was found. Statistics
+  Lithuania uses shops' scanner data inside the office and does not publish it.
+
+Abuse limits: a deal is at most 4 KB; one address adds at most 20 a day and 6 a minute; the same
+deal twice is refused; text is cleaned of control characters and direction marks, and links must
+be https. The limits go by the address the request came from, so set `PROXY_HOPS` on the host:
+without it a caller can make up its own address. Reports, which hide a deal once three addresses
+send them, never trust a made-up one: without `PROXY_HOPS` they go by the connection's own address,
+so behind an unconfigured proxy only the owner's report hides a deal.
+
+Reviews go by the same rules: a review is at most 1000 characters, with no links in it and a
+nickname of letters, digits, spaces and `. _ -`; one per place per browser, where writing again
+changes it; one address writes at most 30 new reviews a day, reviews one place under at most three
+browser ids, and sends 10 a minute. Only salted fingerprints of the address and browser id are
+kept. A review reported from three different addresses is hidden (its writer still sees it, and
+changing it does not bring it back); the owner's report hides it at once, and the owner may delete
+any review.
 
 ## Limitations
 

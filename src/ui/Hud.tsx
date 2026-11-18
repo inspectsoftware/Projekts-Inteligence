@@ -66,7 +66,7 @@ export function Hud() {
   const label = 'text-fg-mute'
   return (
     // On a wide screen a quiet line in the bottom left corner; on a phone a row above the taskbar.
-    <div className="pointer-events-none absolute inset-x-0 bottom-14 z-10 flex justify-center px-3 md:right-auto md:bottom-2 md:left-3 md:px-0">
+    <div className="side-follow pointer-events-none absolute inset-x-0 bottom-14 z-10 flex justify-center px-3 md:right-auto md:bottom-2 md:left-[calc(var(--menu-inset,0px)+0.75rem)] md:px-0">
       <Panel className="flex items-center gap-x-4 gap-y-1 px-3 py-1.5 font-mono text-[10.5px] tracking-[0.1em] whitespace-nowrap text-fg tabular-nums max-md:flex-wrap max-md:justify-center md:gap-x-3 md:rounded-lg md:bg-ink-900/80 md:px-2.5 md:py-1 md:text-[10px] md:tracking-normal md:text-fg-dim">
         <span>
           <span ref={modeRef} className={`mr-2 ${label}`}>

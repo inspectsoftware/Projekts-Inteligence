@@ -5,6 +5,7 @@ import { haversine } from '../../shared/geo/sphere'
 import { ROLE_LABEL } from '../../shared/data/aircraftRoles'
 import { type Aircraft, Flag } from '../../shared/entity'
 import { TV_CHANNELS } from '../../shared/media/tv'
+import { TRANSIT_MODES, wholeBaltic } from '../../shared/transitPick'
 import { t } from '../i18n'
 import { LAYERS } from '../layers/registry'
 import { MODE_LABEL } from '../layers/transit'
@@ -16,7 +17,7 @@ import { getMap } from '../map/instance'
 import { goToCoords } from '../map/pin'
 import { getEntities } from '../runtime/entityStore'
 import { searchWorld } from '../runtime/place'
-import { isLayerOn, useLayers } from '../state/layers'
+import { isLayerOn, transitPick, useLayers } from '../state/layers'
 import { usePalette } from '../state/palette'
 import { useUi } from '../state/ui'
 import { useWindows } from '../state/windows'
@@ -282,6 +283,10 @@ export function CommandPalette() {
   // The live part of the index is rebuilt per keystroke: it is a few hundred items and always current.
   const results = useMemo(() => (open ? [...coordsItem(query), ...rank(query, buildIndex(places)), ...worldItem(query)] : []), [open, query, places])
   const active = Math.min(cursor, Math.max(0, results.length - 1))
+  const narrowed = useLayers((s) => {
+    const pick = transitPick(s)
+    return TRANSIT_MODES.some((mode) => !wholeBaltic(pick[mode]))
+  })
 
   if (!open) return null
 
@@ -308,7 +313,7 @@ export function CommandPalette() {
       <div
         role="dialog"
         aria-label={t('Search')}
-        className="w-[min(34rem,100%)] overflow-hidden rounded-2xl border border-line bg-ink-900 font-sans shadow-[0_8px_30px_rgb(0_0_0/0.2)] md:absolute md:top-2 md:left-3 md:w-[min(440px,calc(100vw-24px))]"
+        className="w-[min(34rem,100%)] overflow-hidden rounded-2xl border border-line bg-ink-900 font-sans shadow-[0_8px_30px_rgb(0_0_0/0.2)] md:absolute md:top-2 md:left-[calc(var(--menu-inset,0px)+0.75rem)] md:w-[min(440px,calc(100vw-24px))]"
       >
         <div className="flex h-11 items-center gap-2.5 border-b border-line px-3.5">
           <svg viewBox="0 0 16 16" className="h-[18px] w-[18px] shrink-0 text-fg-mute" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
@@ -361,6 +366,8 @@ export function CommandPalette() {
         ) : (
           <p className="px-4 py-3 text-xs text-fg-mute">{query.trim() ? t('Nothing matches.') : t('Type to search. ↑ ↓ to move, Enter to go, Esc to close.')}</p>
         )}
+        {/* Routes come only for the kinds and places of transport the menu shows (shared/transitPick.ts). */}
+        {query.trim() && narrowed && <p className="border-t border-line px-4 py-2 text-[11px] text-fg-mute">{t('Routes of the kinds and places switched off in the Transport menu are not searched.')}</p>}
       </div>
     </div>
   )

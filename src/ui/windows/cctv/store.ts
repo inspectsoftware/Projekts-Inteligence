@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { CamFilter } from './pick'
+import { fromOldCountry } from '../../../lib/countries'
+import { CAM_COUNTRIES, type CamFilter } from './pick'
 
 interface CctvState extends CamFilter {
   /** Which page of the grid is showing. The grid never loads more than one page of pictures. */
@@ -24,8 +25,8 @@ interface CctvState extends CamFilter {
 export const useCctv = create<CctvState>()(
   persist(
     (set) => ({
-      roads: false,
-      country: 'all',
+      kind: 'all',
+      countries: CAM_COUNTRIES,
       query: '',
       page: 0,
       openId: null,
@@ -39,8 +40,14 @@ export const useCctv = create<CctvState>()(
     }),
     {
       name: 'pwh-cctv',
-      version: 1,
-      partialize: ({ roads, country, query, openId }) => ({ roads, country, query, openId }),
+      version: 2,
+      partialize: ({ kind, countries, query, openId }) => ({ kind, countries, query, openId }),
+      // Version 1 had one country or 'all', and the road cameras on or off.
+      migrate: (old, version) => {
+        const kept = (old ?? {}) as Record<string, unknown>
+        if (version >= 2) return kept as unknown as CctvState
+        return { ...kept, kind: kept.roads ? 'roads' : 'views', countries: fromOldCountry(kept.country, CAM_COUNTRIES) } as unknown as CctvState
+      },
     },
   ),
 )

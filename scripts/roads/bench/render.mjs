@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { PNG } = require('pngjs')
+const { ARROW_LINE, arrowShape } = await import('../../../src/map/streets.ts')
 
 const C = {
   land: [242, 243, 237], asphalt: [180, 180, 180], bridge: [189, 189, 189], paint: [255, 255, 255], island: [205, 205, 205],
@@ -116,24 +117,18 @@ export function render(fc, bbox, PX = 1600) {
       } else if (kind === 'guide') stroke(pts, lw(0.12, 1.2), C.paint, 0.7, [m(0.6), m(1.4)])
       else if (kind === 'stop-line') stroke(pts, lw(0.4, 3), C.paint, 0.9)
       else if (d === 'block') stroke(pts, lw(0.4, 3), C.paint, 0.9, [m(1), m(1)])
-      else stroke(pts, lw(0.15, 1.6), C.paint, 0.9, d === 'long' ? [m(4), m(4)] : d === 'short' ? [m(3), m(3)] : null)
+      else stroke(pts, lw(0.15, 1.6), C.paint, 0.9, d === 'long' ? [m(3), m(9)] : d === 'short' ? [m(2), m(6)] : d === 'approach' ? [m(6), m(2)] : null)
     }
     for (const f of at('zebra')) fill(rings(f), solid(C.paint, 0.9))
+    // The arrows as the map draws them (src/map/streets.ts, arrowShape): the image's 64 px are 5 m, turned by bearing.
     for (const f of at('arrow')) {
       const [x, y] = P(f.geometry.coordinates)
-      const b = ((f.properties.bearing ?? 0) * Math.PI) / 180
-      const fw = [Math.sin(b), -Math.cos(b)], side = [Math.cos(b), Math.sin(b)]
-      const L = m(5)
-      const tip = (ang) => {
-        const dx = fw[0] * Math.cos(ang) + side[0] * Math.sin(ang), dy = fw[1] * Math.cos(ang) + side[1] * Math.sin(ang)
-        const e = [x + dx * L * 0.45, y + dy * L * 0.45]
-        stroke([[x, y], e], lw(0.2, 1.5), C.paint, 0.9)
-        const hx = dx * m(0.9), hy = dy * m(0.9), px_ = -dy * m(0.5), py_ = dx * m(0.5)
-        fill([[[e[0] + hx, e[1] + hy], [e[0] + px_, e[1] + py_], [e[0] - px_, e[1] - py_]]], solid(C.paint, 0.9))
-      }
-      stroke([[x - fw[0] * L * 0.5, y - fw[1] * L * 0.5], [x, y]], lw(0.2, 1.5), C.paint, 0.9)
-      const A = { through: 0, left: -1.35, slight_left: -0.45, right: 1.35, slight_right: 0.45, reverse: -2.6 }
-      for (const t of String(f.properties.icon ?? 'arrow-through').replace(/^arrow-/, '').split('+')) tip(A[t] ?? 0)
+      const b = ((f.properties.bearing ?? 0) * Math.PI) / 180, c = Math.cos(b), sn = Math.sin(b)
+      const { W, H, lines, heads } = arrowShape(String(f.properties.icon ?? 'arrow-through'))
+      const k = m(5) / H
+      const at_ = ([u, v]) => [x + ((u - W / 2) * c - (v - H / 2) * sn) * k, y + ((u - W / 2) * sn + (v - H / 2) * c) * k]
+      for (const l of lines) stroke(l.map(at_), Math.max(ARROW_LINE * k, 1), C.paint, 0.9)
+      for (const t of heads) fill([t.map(at_)], solid(C.paint, 0.9))
     }
   }
   const png = new PNG({ width: W, height: H })

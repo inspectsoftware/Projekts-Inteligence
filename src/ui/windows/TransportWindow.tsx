@@ -6,12 +6,13 @@ import { trainsLayer } from '../../layers/trains'
 import { MODE_LABEL, transitLayer } from '../../layers/transit'
 import { formatInt } from '../../lib/format'
 import { useFeed } from '../../runtime/useFeed'
-import { isLayerOn, useLayers } from '../../state/layers'
+import { picked, trainShown, wholeBaltic } from '../../../shared/transitPick'
+import { isLayerOn, regionsOf, transitPick, useLayers } from '../../state/layers'
 import { Segmented } from '../kit'
 import { Credits, TrackRow } from './military/parts'
 
 const TABS = [
-  { id: 'trains', label: t('Trains'), hint: t('Passenger trains in Latvia') },
+  { id: 'trains', label: t('Trains'), hint: t('Passenger trains in Latvia, Lithuania and Estonia') },
   { id: 'bus', label: t('Buses'), hint: t('City and regional buses') },
   { id: 'rail', label: t('Trams'), hint: t('Trams and trolleybuses') },
   { id: 'minibus', label: t('Minibuses'), hint: t('Minibuses on fixed routes') },
@@ -45,8 +46,10 @@ function TrainsTab() {
   const feed = useFeed('trains', 'entities')
   const visible = useLayers((s) => s.visible)
   const toggle = useLayers((s) => s.toggle)
+  const regions = useLayers((s) => regionsOf(s.modeRegion, 'train'))
   if (!feed) return <p className="text-fg-mute">{t('Waiting for data…')}</p>
-  const trains = (feed.entities as Train[]).toSorted((a, b) => a.props.number.localeCompare(b.props.number, undefined, { numeric: true }))
+  // The countries ticked in the menu's Transport, as the map shows them.
+  const trains = (feed.entities as Train[]).filter((train) => trainShown(train, regions)).toSorted((a, b) => a.props.number.localeCompare(b.props.number, undefined, { numeric: true }))
   return (
     <>
       <ShownSwitch
@@ -78,9 +81,12 @@ function TransitTab({ modes }: { modes: readonly TransitMode[] }) {
   const feed = useFeed('transit', 'entities')
   const visible = useLayers((s) => s.visible)
   const hidden = useLayers((s) => s.hiddenModes)
+  const modeRegion = useLayers((s) => s.modeRegion)
   if (!feed) return <p className="text-fg-mute">{t('Waiting for data…')}</p>
+  // The server sends only the kinds and places picked in the menu; a frame from the past is cut down here.
+  const pick = transitPick({ hiddenModes: hidden, modeRegion })
   const vehicles = (feed.entities as TransitVehicle[])
-    .filter((vehicle) => modes.includes(vehicle.props.mode))
+    .filter((vehicle) => modes.includes(vehicle.props.mode) && picked(vehicle, pick))
     // In service first, then by route as a timetable lists them.
     .toSorted((a, b) => Number(!a.props.route) - Number(!b.props.route) || (a.props.route ?? '').localeCompare(b.props.route ?? '', undefined, { numeric: true }))
   const layerOn = isLayerOn(visible, transitLayer.id, transitLayer.defaultOn)
@@ -94,7 +100,15 @@ function TransitTab({ modes }: { modes: readonly TransitMode[] }) {
   return (
     <>
       <ShownSwitch on={on} count={vehicles.length} onToggle={toggle} />
-      {vehicles.length === 0 && <p className="text-fg-mute">{t('No operator is publishing live positions for these right now.')}</p>}
+      {vehicles.length === 0 && (
+        <p className="text-fg-mute">
+          {!on
+            ? t('Switch this kind on to list it.')
+            : modes.some((mode) => !hidden[mode] && !wholeBaltic(pick[mode]))
+              ? t('None on the road in the place picked in the Transport menu.')
+              : t('No operator is publishing live positions for these right now.')}
+        </p>
+      )}
       <ul className="divide-y divide-line/50">
         {vehicles.slice(0, MAX_ROWS).map((vehicle) => (
           <TrackRow

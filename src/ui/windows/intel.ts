@@ -3,7 +3,8 @@ import { regionLevel } from '../../../shared/escalation'
 import type { EscalationLevel, IntelBrief, NewsItem } from '../../../shared/feeds'
 import { serverNow } from '../../runtime/clock'
 import { getPayload, subscribeEntities } from '../../runtime/entityStore'
-import type { IntelCountry, IntelSort } from '../../state/intel'
+import { allPicked } from '../../lib/countries'
+import { INTEL_COUNTRIES, type IntelCountry, type IntelSort } from '../../state/intel'
 import type { WindowBadge } from './registry'
 
 /** A headline as shown: with the language model's one-line summary, where it wrote one. */
@@ -19,11 +20,13 @@ export interface Row extends NewsItem {
 export function rowsFor(
   items: readonly NewsItem[],
   ratings: IntelBrief['ratings'] | undefined,
-  { sort, country, minLevel }: { sort: IntelSort; country: IntelCountry; minLevel: EscalationLevel },
+  { sort, countries, minLevel }: { sort: IntelSort; countries: readonly IntelCountry[]; minLevel: EscalationLevel },
 ): Row[] {
+  // With all three on, a headline about none of them (the region, NATO) is shown too.
+  const every = allPicked(countries, INTEL_COUNTRIES)
   return items
     .map((item): Row => ({ ...item, ...ratings?.[item.link] }))
-    .filter((row) => row.escalation >= minLevel && (country === 'all' || row.countries.includes(country)))
+    .filter((row) => row.escalation >= minLevel && (every || row.countries.some((iso) => countries.includes(iso as IntelCountry))))
     .sort((a, b) => (sort === 'latest' ? b.at - a.at : b.importance - a.importance || b.at - a.at))
 }
 
@@ -42,7 +45,7 @@ function currentLevel(): EscalationLevel | null {
 }
 
 /**
- * The level on the Intel feed's taskbar button. It reads what the open window has fetched and starts
+ * The level on the Security news taskbar button. It reads what the open window has fetched and starts
  * no polling of its own, so there is no badge while the window is closed.
  */
 export function useIntelBadge(): WindowBadge | null {

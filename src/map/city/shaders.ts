@@ -270,6 +270,54 @@ void main() {
 }
 `
 
+/**
+ * A fir (UNIT_FIR, city/layer.ts), with the same outputs as TREE_VERTEX so TREE_FRAGMENT shades it,
+ * its needles' colour given as u_leaf. Its tiers' corners come placed; each tree has its own from
+ * where it stands: a little wider or slimmer, its skirts drooping and their edges ruffled, and a
+ * slight lean, so a wood of them is no row of copies.
+ */
+export const FIR_VERTEX = `#version 300 es
+precision highp float;
+uniform mat4 u_matrix;
+in vec4 a_shape;
+in vec3 a_normal;
+in vec3 a_tree;
+in float a_ground;
+out vec3 v_pos;
+out float v_crown;
+out float v_seed;
+out vec3 v_normal;
+out float v_w;
+
+void main() {
+  v_seed = fract(a_tree.x * 0.37 + a_tree.y * 0.61);
+  float other = fract(a_tree.x * 0.53 + a_tree.y * 0.29 + 0.5);
+  vec3 shape = a_shape.xyz;
+  vec3 n = a_normal;
+  v_crown = a_shape.w > 0.5 ? 1.0 : 0.0;
+  if (a_shape.w > 0.5) {
+    // How far out on its tier's skirt (0 to 1): the edge droops and is ruffled by the branches.
+    float rim = a_shape.w - 1.0;
+    float width = mix(0.82, 1.12, v_seed);
+    float angle = atan(shape.y, shape.x);
+    float ruffle = 1.0 + rim * (0.1 * sin(7.0 * angle + other * 6.2832) + 0.05 * sin(11.0 * angle + v_seed * 9.0));
+    shape.xy *= width * ruffle;
+    shape.z -= rim * mix(0.01, 0.035, other);
+    // Widened across, the cone's sides slope less: the normal turns up as the inverse stretch has it.
+    n = normalize(vec3(n.xy / width, n.z));
+  }
+  // A lean of up to about two degrees, some way of its own.
+  float lean = 0.035 * (other - 0.5);
+  shape.xy += vec2(cos(v_seed * 6.2832), sin(v_seed * 6.2832)) * lean * shape.z;
+  v_normal = n;
+  // The unit fir is one metre tall.
+  float h = a_tree.z;
+  v_pos = vec3(a_tree.xy + shape.xy * h, shape.z * h);
+  gl_Position = u_matrix * vec4(v_pos.xy, v_pos.z + a_ground, 1.0);
+  v_w = gl_Position.w;
+}
+`
+
 export const TREE_FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec3 u_leaf;

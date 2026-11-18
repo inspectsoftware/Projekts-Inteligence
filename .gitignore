@@ -32,7 +32,8 @@ videos/*/.thumbnails/
 videos/*/.waveform-cache/
 
 # Vector tiles built by scripts/build-tiles.mjs: hundreds of megabytes, rebuilt from OpenStreetMap
-tiles/
+# (only the root folder: their schema, scripts/tiles/baltic.yml, is kept in git).
+/tiles/
 # Valhalla's road graph (scripts/build-valhalla.mjs).
 valhalla/
 # The roads lane by lane are built from (scripts/extract-roads.mjs), cut into squares.
@@ -40,3 +41,5 @@ valhalla/
 
 # The mark the edit hook leaves for the check at the end of a turn (.claude/hooks).
 .claude/.edited
+# What visitors add (deals, reviews): the SQLite file the server keeps when DATA_DIR is not set.
+/data/

@@ -69,6 +69,7 @@ export function createPlaceLookup(fetchImpl?: FetchLike, now: () => number = Dat
     const kind = place.addresstype ?? place.type ?? 'place'
     const info: PlaceInfo = {
       name: place.name || place.display_name.split(',')[0],
+      named: Boolean(place.name),
       kind,
       display: place.display_name,
       lon: Number(place.lon),

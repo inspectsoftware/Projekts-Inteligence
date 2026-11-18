@@ -9,14 +9,13 @@ import { useFeed } from '../runtime/useFeed'
 import { useNow } from '../runtime/useNow'
 import { useFeeds } from '../state/feeds'
 import { finishBoot } from './boot'
-import { Segmented } from './kit'
+import { CountryPicker } from './kit'
 import { type ChannelGroups, ChannelRail } from './windows/tv/ChannelRail'
 import { Stage } from './windows/tv/Stage'
 import { useTv } from './windows/tv/store'
 
-type Country = 'all' | PoliticsItem['country']
+type Country = PoliticsItem['country']
 const COUNTRIES: readonly { id: Country; label: string; hint: string }[] = [
-  { id: 'all', label: t('All'), hint: t('Every headline') },
   { id: 'LV', label: 'LV', hint: t('Latvian publishers') },
   { id: 'LT', label: 'LT', hint: t('Lithuanian publishers') },
   { id: 'EE', label: 'EE', hint: t('Estonian publishers') },
@@ -70,7 +69,7 @@ export function PoliticsPage() {
   const updatedAt = useFeeds((s) => s.feeds.politics?.updatedAt)
   const status = useFeeds((s) => s.feeds.politics?.status)
   const now = useNow(1000)
-  const [country, setCountry] = useState<Country>('all')
+  const [countries, setCountries] = useState<readonly Country[]>(() => COUNTRIES.map((option) => option.id))
   const [officialOnly, setOfficialOnly] = useState(false)
   const [video, setVideo] = useState(false)
   const [query, setQuery] = useState('')
@@ -81,7 +80,7 @@ export function PoliticsPage() {
   const wanted = fold(query.trim())
   const rows = (feed?.items ?? []).filter(
     (item) =>
-      (country === 'all' || item.country === country) &&
+      countries.includes(item.country) &&
       (!officialOnly || item.official) &&
       (!wanted || fold(`${item.title} ${item.publisher}`).includes(wanted)),
   )
@@ -105,7 +104,7 @@ export function PoliticsPage() {
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <div className="min-w-56 flex-1">
-              <Segmented<Country> label={t('Country')} value={country} options={COUNTRIES} onChange={setCountry} />
+              <CountryPicker label={t('Country')} value={countries} options={COUNTRIES} allHint={t('Every headline')} onChange={setCountries} />
             </div>
             <button
               type="button"
