@@ -272,7 +272,14 @@ function PlaceReviews({ place }: { place: PlaceRef }) {
     const last = found.body.reviews.at(-1)
     if (!last) return
     fetchReviews(place, last.id)
-      .then((page) => setFound((now) => (now.key === place.key && now.state === 'done' ? { ...now, body: { ...page, reviews: [...now.body.reviews, ...page.reviews] } } : now)))
+      // Reviews already shown are dropped: a second click before the first page came would add the same page twice.
+      .then((page) =>
+        setFound((now) =>
+          now.key === place.key && now.state === 'done'
+            ? { ...now, body: { ...page, reviews: [...now.body.reviews, ...page.reviews.filter((review) => !now.body.reviews.some((had) => had.id === review.id))] } }
+            : now,
+        ),
+      )
       .catch((err: unknown) => setMessage(refusalText(err)))
   }
   const changed = (note: string | null) => {

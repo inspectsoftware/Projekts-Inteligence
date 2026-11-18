@@ -147,10 +147,15 @@ export function spinGlobe(map: MapLibreMap, paused: () => boolean = () => false)
   map.on('wheel', resumeLater)
   window.addEventListener('mouseup', lift)
   window.addEventListener('touchend', lift)
+  // A touch the system takes over (a gesture, a call) ends with no touchend.
+  window.addEventListener('touchcancel', lift)
   map.on('moveend', onRest)
   turn()
   return () => {
+    turning = false
+    stepping = false
     clearTimeout(timer)
+    window.removeEventListener('touchcancel', lift)
     map.off('mousedown', press)
     map.off('touchstart', press)
     map.off('wheel', resumeLater)

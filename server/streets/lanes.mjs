@@ -2607,6 +2607,10 @@ export function buildRoads(ways, nodeTagsList, bbox, opts = {}) {
   for (let f = F.length - 1; f >= 0; f--) {
     if (F[f].properties.kind !== 'stop-line') continue
     const [A, B] = F[f].geometry.coordinates.map(P.to), L = len(sub(B, A)), lv = F[f].properties.layer ?? 0
+    if (L < 0.5) {
+      F.splice(f, 1)
+      continue
+    }
     const steps = Math.max(2, Math.ceil(L / 0.25)), pt = (q) => [A[0] + (B[0] - A[0]) * q, A[1] + (B[1] - A[1]) * q]
     let best = null, run = null
     for (let k = 1; k < steps; k++) {

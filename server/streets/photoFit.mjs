@@ -40,7 +40,9 @@ export async function orthoTile19(tx, ty, { dir = ORTHO_DIR, fetchImpl = fetch, 
       if (res.ok || res.status === 404 || res.status === 400) {
         const buf = res.ok ? Buffer.from(await res.arrayBuffer()) : Buffer.alloc(0)
         mkdirSync(dir, { recursive: true })
-        writeFileSync(file, buf)
+        // Through a temporary name, so a run cut off mid-write never leaves a half tile that is trusted later.
+        writeFileSync(`${file}.tmp`, buf)
+        renameSync(`${file}.tmp`, file)
         return buf
       }
       await sleep(res.status === 429 || res.status >= 500 ? wait : 2000)

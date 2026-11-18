@@ -67,7 +67,14 @@ export function useDealList(ask: DealsAsk, version: number): { found: Found; mor
   const more = () => {
     if (found.state !== 'done') return
     fetchDeals({ ...ask, offset: found.deals.length })
-      .then((body) => setAnswer((now) => (now?.key === key && now.found.state === 'done' ? { key, found: { ...now.found, deals: [...now.found.deals, ...body.deals] } } : now)))
+      // Rows already shown are dropped: a second click before the first page came would add the same page twice.
+      .then((body) =>
+        setAnswer((now) => {
+          if (now?.key !== key || now.found.state !== 'done') return now
+          const shown = now.found.deals
+          return { key, found: { ...now.found, deals: [...shown, ...body.deals.filter((deal) => !shown.some((had) => had.id === deal.id))] } }
+        }),
+      )
       .catch(() => undefined)
   }
   return { found, more }

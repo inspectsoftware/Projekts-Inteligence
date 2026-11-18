@@ -119,7 +119,7 @@ type Answer = { key: string; fits?: Record<string, RoadFit>; error?: string }
 const idle: Worker[] = []
 const queued: [Job, (a: Answer) => void][] = []
 const pending = new Map<Worker, (a: Answer) => void>()
-for (let i = 0; i < WORKERS; i++) {
+function spawn() {
   const w = new Worker(new URL('./photo-fit-worker.mjs', import.meta.url))
   w.on('message', (a: Answer) => {
     const done = pending.get(w)!
@@ -128,8 +128,24 @@ for (let i = 0; i < WORKERS; i++) {
     next()
     done(a)
   })
+  // A worker that dies (out of memory, say) fails its tile and is replaced, rather than ending or stalling the run.
+  let dead = false
+  const die = (why: string) => {
+    if (dead) return
+    dead = true
+    const done = pending.get(w)
+    pending.delete(w)
+    const at = idle.indexOf(w)
+    if (at >= 0) idle.splice(at, 1)
+    spawn()
+    next()
+    done?.({ key: '', error: `worker died: ${why}` })
+  }
+  w.on('error', (err) => die(String(err?.stack ?? err)))
+  w.on('exit', (code) => die(`exit ${code}`))
   idle.push(w)
 }
+for (let i = 0; i < WORKERS; i++) spawn()
 function next() {
   while (idle.length && queued.length) {
     const w = idle.pop()!

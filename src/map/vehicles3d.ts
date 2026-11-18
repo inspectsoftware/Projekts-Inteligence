@@ -453,7 +453,7 @@ function poses(now: number, [w, e, s, n]: readonly number[]): Pose[] {
   const far = (entity: { lon: number; lat: number }) => entity.lon < w - NEAR || entity.lon > e + NEAR || entity.lat < s - NEAR || entity.lat > n + NEAR
   if (isLayerOn(visible, 'transit', true)) {
     for (const vehicle of getEntities('transit') as TransitVehicle[]) {
-      if (!picked(vehicle, pick) || far(vehicle)) continue
+      if (far(vehicle) || !picked(vehicle, pick)) continue
       const [lon, lat] = onLane(vehicle, now)
       out.push({ id: vehicle.id, kind: vehicle.props.mode, lon, lat, trk: headingAt(vehicle, now) ?? 0, ahead: vehicle.props.ahead })
     }

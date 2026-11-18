@@ -677,7 +677,7 @@ class BridgesLayer implements CustomLayerInterface {
         const [ce, cs] = [((tx + 1) / side - o.x) / unit, (o.y - (ty + 1) / side) / unit]
         for (const line of lineCoords(f)) {
           const metres = line.map(([lon, lat]) => toMetres(lon, lat))
-          if (!metres.some(inView)) continue
+          if (!boxesMeet(boxOf(metres), view)) continue
           for (const piece of clipLine(metres, [cw, cs, ce, cn])) pieces.push({ ...piece, cls, layer: Number(f.properties.layer) || 1, rail })
         }
       }

@@ -18,10 +18,16 @@ const FORGET_MS = 10 * 60_000
 /** "transit:rezekne:2-15-1": named by its row, the group's name and then its place in it. */
 const BY_ROW = /^(.*-)(\d+)$/
 
+/** Carried on along its last heading no longer than this when guessing where a bus is now. */
+const AHEAD_MS = 60_000
+
 interface Seen {
   lon: number
   lat: number
   at: number
+  /** Degrees per millisecond, from its last two fixes; 0 for a new one. */
+  vlon: number
+  vlat: number
 }
 
 function metres(lon1: number, lat1: number, lon2: number, lat2: number): number {
@@ -49,8 +55,11 @@ export class RowNames {
       const pairs: { vehicle: T; id: string; d: number }[] = []
       for (const vehicle of group) {
         for (const [id, seen] of before) {
-          const d = metres(seen.lon, seen.lat, vehicle.lon, vehicle.lat)
-          if (d <= (TOP_MPS * Math.max(0, now - seen.at)) / 1000 + SLACK_M) pairs.push({ vehicle, id, d })
+          const dt = Math.max(0, now - seen.at)
+          if (metres(seen.lon, seen.lat, vehicle.lon, vehicle.lat) > (TOP_MPS * dt) / 1000 + SLACK_M) continue
+          // Paired by where each would be now, not where it was: else a bus close behind another takes its name.
+          const ahead = Math.min(dt, AHEAD_MS)
+          pairs.push({ vehicle, id, d: metres(seen.lon + seen.vlon * ahead, seen.lat + seen.vlat * ahead, vehicle.lon, vehicle.lat) })
         }
       }
       pairs.sort((a, b) => a.d - b.d)
@@ -72,7 +81,15 @@ export class RowNames {
       }
       for (const [vehicle, id] of named) {
         vehicle.id = id
-        this.seen.set(id, { lon: vehicle.lon, lat: vehicle.lat, at: now })
+        const last = taken.has(id) ? this.seen.get(id) : undefined
+        const dt = last ? now - last.at : 0
+        this.seen.set(id, {
+          lon: vehicle.lon,
+          lat: vehicle.lat,
+          at: now,
+          vlon: last && dt > 0 ? (vehicle.lon - last.lon) / dt : 0,
+          vlat: last && dt > 0 ? (vehicle.lat - last.lat) / dt : 0,
+        })
       }
     }
     if (this.seen.size > 5000 || Math.random() < 0.01) for (const [id, seen] of this.seen) if (now - seen.at > FORGET_MS) this.seen.delete(id)

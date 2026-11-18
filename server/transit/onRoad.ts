@@ -16,8 +16,10 @@ const NEAR_M = 40
 /** Further on than this along one road between two fixes is not one stretch of driving. */
 const MAX_STEP_M = 1500
 
-/** Each square's bus roads, each as [lon, lat, lon, lat, …], by the square's name; loaded once, in the background. */
+/** Each square's bus roads, each as [lon, lat, lon, lat, …], by the square's name; loaded in the background, least lately used first. */
 const squares = new Map<string, Float64Array[] | Promise<void>>()
+/** Squares held at once: buses crossing the country would otherwise load and keep every one. */
+const HOLD = 400
 
 /** A square's west, south, east and north edges, a hair inside, so only that square is read. */
 function squareBounds(key: string): BBox {
@@ -38,10 +40,17 @@ function roadsNear(dir: string, lon: number, lat: number): Float64Array[] | null
   let ready = true
   for (const key of keys) {
     const held = squares.get(key)
-    if (Array.isArray(held)) out.push(...held)
-    else {
+    if (Array.isArray(held)) {
+      out.push(...held)
+      squares.delete(key)
+      squares.set(key, held)
+    } else {
       ready = false
       if (!held) {
+        for (const [old, value] of squares) {
+          if (squares.size < HOLD) break
+          if (Array.isArray(value)) squares.delete(old)
+        }
         squares.set(
           key,
           roadsIn(dir, squareBounds(key))

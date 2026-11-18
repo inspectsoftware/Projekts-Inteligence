@@ -34,6 +34,7 @@ const HOUR = 3600_000
 const DAY = 24 * HOUR
 /** Past this many running deals nothing more is taken: a flood fills a cap, not the disk. */
 const MAX_ACTIVE_DEALS = 50_000
+const MAX_REVIEWS = 100_000
 const MAX_POINTS = 3000
 const REPORTS_KEEP_MS = 90 * DAY
 /** Two names for one venue (a map label, OpenStreetMap, Wikidata) are taken as one place this close together. */
@@ -373,8 +374,9 @@ export function openCommunityStore(file: string, now: () => number = Date.now, r
           fold(deal.shop),
         )
         if (twin) return { refused: 'duplicate' }
-        const running = Number(sql(`SELECT COUNT(*) AS n FROM deals WHERE ${ACTIVE}`).get({ today: today() })?.n)
-        if (running >= MAX_ACTIVE_DEALS) return { refused: 'full' }
+        // Every stored visitor deal counts, future-dated and hidden ones too, or those would get round the cap.
+        const stored = Number(sql("SELECT COUNT(*) AS n FROM deals WHERE source = 'user'").get()?.n)
+        if (stored >= MAX_ACTIVE_DEALS) return { refused: 'full' }
         const { lastInsertRowid } = sql(
           `INSERT INTO deals (created_at, author, address, shop, product, price_cents, old_cents, unit, country, valid_from, valid_to, lon, lat, place_key, link)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -502,6 +504,7 @@ export function openCommunityStore(file: string, now: () => number = Date.now, r
           if (today >= LIMITS.REVIEWS_PER_DAY) return { refused: 'too_many' }
           const here = Number(sql('SELECT COUNT(DISTINCT author) AS n FROM reviews WHERE place_key = ? AND address = ?').get(key, from)?.n)
           if (here >= LIMITS.REVIEWS_PER_PLACE_PER_ADDRESS) return { refused: 'too_many' }
+          if (Number(sql('SELECT COUNT(*) AS n FROM reviews').get()?.n) >= MAX_REVIEWS) return { refused: 'full' }
         }
         sql('INSERT OR IGNORE INTO places (key, name, name_fold, lon, lat, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
           key,

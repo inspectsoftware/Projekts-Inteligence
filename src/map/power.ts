@@ -774,7 +774,12 @@ class PowerLayer implements CustomLayerInterface {
       const way = typeof f.id === 'number' ? f.id : undefined
       for (const line of lines(f)) {
         const metres = line.map(([lon, lat]) => toMetres(lon, lat))
-        if (!metres.some(inView)) continue
+        // A straight line in the tiles may have no vertex near the view, only its two far ends: any segment crossing it counts.
+        const crosses = metres.some((b, i) => {
+          const a = metres[i - 1] ?? b
+          return Math.max(a[0], b[0]) >= view[0] && Math.min(a[0], b[0]) <= view[2] && Math.max(a[1], b[1]) >= view[1] && Math.min(a[1], b[1]) <= view[3]
+        })
+        if (!crosses) continue
         for (const piece of clipLine(metres, [cw, cs, ce, cn])) pieces.push({ ...piece, kind, voltage, cables, way })
       }
     }

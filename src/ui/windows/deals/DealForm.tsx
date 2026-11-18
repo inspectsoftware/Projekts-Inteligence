@@ -46,7 +46,8 @@ export function DealForm({ draft }: { draft: DealDraft }) {
     price: draft.price === undefined ? '' : String(draft.price),
     oldPrice: draft.oldPrice ? String(draft.oldPrice) : '',
     unit: draft.unit ?? 'pc',
-    country: (draft.country ?? (spot ? guessCountry(spot.lon, spot.lat) : 'LV')) as DealCountry,
+    // Null until picked: guessed from the spot as it moves, so a shop found by moving the map gets its own country.
+    country: (draft.country ?? null) as DealCountry | null,
     validFrom: draft.validFrom ?? today,
     validTo: draft.validTo ?? addDays(today, 7),
     link: draft.link ?? '',
@@ -60,8 +61,10 @@ export function DealForm({ draft }: { draft: DealDraft }) {
     setRefused(null)
   }
 
+  const country = form.country ?? (spot ? guessCountry(spot.lon, spot.lat) : 'LV')
   const input: DealInput = {
     ...form,
+    country,
     oldPrice: form.oldPrice.trim() || null,
     link: form.link.trim() || null,
     lon: spot?.lon ?? NaN,
@@ -126,7 +129,7 @@ export function DealForm({ draft }: { draft: DealDraft }) {
         </div>
         <Segmented<DealCountry>
           label={t('Country')}
-          value={form.country}
+          value={country}
           options={DEAL_COUNTRIES.map((code) => ({ id: code, label: code, hint: code }))}
           onChange={(country) => edit({ country })}
         />

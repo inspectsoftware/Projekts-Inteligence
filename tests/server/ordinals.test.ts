@@ -24,6 +24,16 @@ describe('vehicles named by their row', () => {
     expect(later.map((vehicle) => vehicle.id)).toEqual(['transit:rezekne:2-15-2', 'transit:rezekne:2-15-1'])
   })
 
+  it('keeps two buses close behind each other apart, by where each was heading', () => {
+    const names = new RowNames()
+    names.keep([bus(1, 0), bus(2, 200)], 0)
+    names.keep([bus(1, 80), bus(2, 280)], 10_000)
+    // Each 150 m on: the one behind is nearer where the one ahead was, but not where it would be now.
+    const later = [bus(1, 230), bus(2, 430)]
+    names.keep(later, 20_000)
+    expect(later.map((vehicle) => vehicle.id)).toEqual(['transit:rezekne:2-15-1', 'transit:rezekne:2-15-2'])
+  })
+
   it('names a bus that cannot be any of those before it anew, and leaves fleet numbers alone', () => {
     const names = new RowNames()
     names.keep([bus(1, 0)], 0)

@@ -240,7 +240,12 @@ export function PlacesPanel({ onPicked }: { onPicked(): void }) {
   const more = () => {
     if (!current || 'failed' in current) return
     fetchRatedPlaces(query, current.places.length)
-      .then((body) => setFound((now) => (now?.q === query && 'places' in now ? { ...now, places: [...now.places, ...body.places] } : now)))
+      // Places already shown are dropped: a second click before the first page came would add the same page twice.
+      .then((body) =>
+        setFound((now) =>
+          now?.q === query && 'places' in now ? { ...now, places: [...now.places, ...body.places.filter((place) => !now.places.some((had) => had.key === place.key))] } : now,
+        ),
+      )
       .catch(() => undefined)
   }
   return (
