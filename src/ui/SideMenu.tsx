@@ -6,7 +6,7 @@
  *   line on what is inside. A category is either a window (one click opens it, and the row stays lit
  *   while it is on screen) or a folder of sub-items, open by default, that fold away under a chevron.
  * - Chat stands apart from the categories, at the foot, over the status line (time, visitors, server),
- *   the language and the window layout.
+ *   the language, the contacts and the window layout.
  * - The look of the map is not in here: it has its own corner, bottom left (ViewDock), and slides
  *   right as the menu opens. Windows move out from under the menu too (setMenuInset).
  * - Wide screen: the panel floats along the left edge, opened and closed from its own button and kept
@@ -222,6 +222,10 @@ function CategoryRow({ cat, shown = true, onPicked }: { cat: Category; shown?: b
   )
 }
 
+/** The quiet pills of the footer: the language and the contacts. */
+const pill = (open: boolean) =>
+  `flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors hover:bg-ink-800 hover:text-fg-strong ${open ? 'bg-ink-800 text-fg-strong' : 'text-fg-dim'}`
+
 const GLOBE = 'M8 1.75a6.25 6.25 0 100 12.5 6.25 6.25 0 000-12.5zM1.75 8h12.5M8 1.75c-2 2-2 10.5 0 12.5M8 1.75c2 2 2 10.5 0 12.5'
 
 /** Each language under its own name, with its code beside it (ET for Estonian: EE is the country). Choosing one reloads the page. */
@@ -237,7 +241,7 @@ function LanguageMenu() {
         aria-expanded={open}
         aria-label={`${t('Language')}: ${LANG_NAMES[lang]}`}
         onClick={() => setOpen(!open)}
-        className={`flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors hover:bg-ink-800 hover:text-fg-strong ${open ? 'bg-ink-800 text-fg-strong' : 'text-fg-dim'}`}
+        className={pill(open)}
       >
         <Icon path={GLOBE} className="h-4 w-4" />
         {LANG_NAMES[lang]}
@@ -258,6 +262,50 @@ function LanguageMenu() {
               <span className="font-mono text-[11px] text-fg-mute uppercase">{code}</span>
               <span className="w-4">{code === lang && <Icon path="M3.5 8.5l3 3 6-7" className="h-4 w-4" />}</span>
             </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const AT_SIGN = 'M10.5 8a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM10.5 5.5v3.13a1.87 1.87 0 003.75 0V8a6.25 6.25 0 10-2.45 4.96'
+
+/** Who made the site, and where to find and write to them. */
+const CONTACTS: readonly { label: string; text: string; href: string }[] = [
+  { label: t('Made by'), text: 'Atoma Labs · atomalabs.org', href: 'https://atomalabs.org' },
+  { label: t('On X'), text: '@AtomaLabs', href: 'https://x.com/AtomaLabs' },
+  { label: t('The author on X'), text: '@1nspectsoftware', href: 'https://x.com/1nspectsoftware' },
+  { label: t('Email'), text: 'contact@inteligence.lv', href: 'mailto:contact@inteligence.lv' },
+]
+
+/** A pill beside the language: there for whoever looks, and no louder than that. Its list opens over the footer row, from the row's own edge. */
+function ContactMenu() {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useDismiss(open, ref, () => setOpen(false))
+  return (
+    <div ref={ref}>
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={pill(open)}>
+        <Icon path={AT_SIGN} className="h-4 w-4" />
+        {t('Contacts')}
+      </button>
+      {open && (
+        <div role="menu" aria-label={t('Contacts')} className={`absolute bottom-full left-1 mb-2 w-60 rounded-2xl border border-line bg-ink-900 p-1.5 ${FLOAT_SHADOW}`}>
+          {CONTACTS.map((item) => (
+            <a
+              key={item.href}
+              role="menuitem"
+              href={item.href}
+              // A letter opens the mail program; the rest open beside the map, not in place of it.
+              target={item.href.startsWith('mailto:') ? undefined : '_blank'}
+              rel="noreferrer noopener"
+              onClick={() => setOpen(false)}
+              className="grid rounded-xl px-3 py-1.5 leading-tight transition-colors hover:bg-ink-800"
+            >
+              <span className="text-xs text-fg-mute">{item.label}</span>
+              <span className="text-sm text-fg">{item.text}</span>
+            </a>
           ))}
         </div>
       )}
@@ -384,8 +432,9 @@ function MenuBody({ narrow, shown, onClose, onPicked }: { narrow: boolean; shown
             <span className="sr-only">{status}</span>
           </span>
         </div>
-        <div className="-mx-1 flex items-center">
+        <div className="relative -mx-1 flex items-center">
           <LanguageMenu />
+          <ContactMenu />
           <span className="ml-auto flex">
             <IconButton
               label={saved ? t('Saved') : t('Save window layout')}
