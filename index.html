@@ -21,8 +21,8 @@
     <meta property="og:image:alt" content="A dark map of the Baltic with aircraft, ships and GPS-jammed areas drawn in red around Latvia" />
     <meta name="twitter:card" content="summary_large_image" />
     <style>
-      /* Splash: painted before any script loads. The eye opens, looks around and closes;
-         the app then lets it go (src/ui/boot.ts) and the page zooms in through it. */
+      /* Splash: painted before any script loads. The Atoma mark gathers out of points of light on
+         the canvas, then the app lets it go and the points scatter over the page (src/ui/boot.ts). */
       html,
       body {
         margin: 0;
@@ -33,48 +33,40 @@
         position: fixed;
         inset: 0;
         z-index: 100;
-        display: grid;
-        place-items: center;
-        background: radial-gradient(ellipse at center, #ffffff 0%, #ececec 70%);
         color: #1c1c1c;
         font: 11px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         letter-spacing: 0.14em;
-        transition:
-          opacity 0.55s ease,
-          transform 0.55s cubic-bezier(0.6, 0, 0.9, 0.4);
       }
-      #boot.done {
-        opacity: 0;
-        transform: scale(2.4);
-        pointer-events: none;
+      /* The ground is its own layer: it clears while the points are still flying. */
+      #boot::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(ellipse at center, #ffffff 0%, #ececec 70%);
+        transition: opacity 0.7s ease;
+      }
+      #boot canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
       }
       .boot-box {
-        width: min(340px, 72vw);
+        position: absolute;
+        top: 72%;
+        left: 0;
+        right: 0;
         text-align: center;
+        transition: opacity 0.4s ease;
       }
-      .boot-logo {
-        display: block;
-        width: 100%;
-        height: auto;
-        filter: drop-shadow(0 0 28px rgb(242 162 36 / 0.3));
+      #boot.done {
+        pointer-events: none;
       }
-      .boot-gem,
-      .boot-gaze {
-        transform-box: fill-box;
-        transform-origin: center;
-      }
-      /* 3.4 s in all: the amber turns in, light runs over its facets, the eye looks left, right, up, back. */
-      .boot-gem {
-        animation: boot-gem 3.4s cubic-bezier(0.34, 1.4, 0.64, 1) both;
-      }
-      .boot-gaze {
-        animation: boot-look 3.4s ease-in-out both;
-      }
-      .boot-glint {
-        animation: boot-glint 3.4s ease-in-out both;
+      #boot.done::before,
+      #boot.done .boot-box {
+        opacity: 0;
       }
       .boot-title {
-        margin-top: 22px;
         font-size: 17px;
         font-weight: 600;
         letter-spacing: 0.32em;
@@ -91,8 +83,10 @@
           background: #0a0a0a;
         }
         #boot {
-          background: radial-gradient(ellipse at center, #191919 0%, #0a0a0a 70%);
           color: #e5e5e5;
+        }
+        #boot::before {
+          background: radial-gradient(ellipse at center, #191919 0%, #0a0a0a 70%);
         }
         .boot-title {
           color: #f4f6f8;
@@ -101,93 +95,21 @@
           color: #a3a3a3;
         }
       }
-      @keyframes boot-gem {
-        0% {
-          opacity: 0;
-          transform: scale(0.55) rotate(-60deg);
-        }
-        22%,
-        88% {
-          opacity: 1;
-          transform: scale(1) rotate(0deg);
-        }
-        100% {
-          opacity: 1;
-          transform: scale(0.94) rotate(0deg);
-        }
-      }
-      /* In the stone's own units (it is drawn 64 wide): the eye never leaves its facets. */
-      @keyframes boot-look {
-        0%,
-        30% {
-          transform: translate(0, 0);
-        }
-        40%,
-        46% {
-          transform: translate(-6px, 0.5px);
-        }
-        58%,
-        64% {
-          transform: translate(6px, 0.5px);
-        }
-        74%,
-        78% {
-          transform: translate(1.5px, -3.5px);
-        }
-        88%,
-        100% {
-          transform: translate(0, 0);
-        }
-      }
-      @keyframes boot-glint {
-        0%,
-        20% {
-          opacity: 0;
-        }
-        32% {
-          opacity: 0.7;
-        }
-        48%,
-        100% {
-          opacity: 0;
-        }
-      }
+      /* Without motion the points stay where they are, and the whole splash fades. */
       @media (prefers-reduced-motion: reduce) {
-        .boot-gem,
-        .boot-gaze,
-        .boot-glint {
-          animation: none;
-        }
-        .boot-glint {
-          opacity: 0;
+        #boot {
+          transition: opacity 0.55s ease;
         }
         #boot.done {
-          transform: none;
+          opacity: 0;
         }
       }
     </style>
   </head>
   <body>
     <div id="boot" role="status" aria-label="Loading">
+      <canvas aria-hidden="true"></canvas>
       <div class="boot-box">
-        <svg class="boot-logo" viewBox="0 0 400 240" aria-hidden="true">
-          <!-- The logo (public/logo.svg): a cut piece of amber with a watching eye at its heart. -->
-          <g transform="translate(120 40) scale(2.5)">
-            <g class="boot-gem">
-              <polygon points="32,4 56,18 56,46 32,60 8,46 8,18" fill="#f2a224" />
-              <polygon points="32,4 56,18 32,32" fill="#ffc95c" />
-              <polygon points="8,18 32,4 32,32" fill="#f7b544" />
-              <polygon points="8,46 32,60 32,32" fill="#c8740f" />
-              <polygon points="56,46 32,60 32,32" fill="#a85d0b" />
-              <!-- Light running over the upper facets -->
-              <polygon class="boot-glint" points="32,4 56,18 32,32 8,18" fill="#fff4dc" opacity="0" />
-              <g class="boot-gaze">
-                <circle cx="32" cy="32" r="8" fill="#0e2a47" />
-                <circle cx="34.8" cy="29.2" r="2.2" fill="#fff4dc" />
-              </g>
-            </g>
-          </g>
-        </svg>
         <div class="boot-title">PROJEKTS INTELIĢENCE</div>
         <div class="boot-sub">BALTIC STATES // LIVE MAP</div>
       </div>
