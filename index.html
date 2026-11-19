@@ -22,7 +22,8 @@
     <meta name="twitter:card" content="summary_large_image" />
     <style>
       /* Splash: painted before any script loads. The Atoma mark gathers out of points of light on
-         the canvas, then the app lets it go and the points scatter over the page (src/ui/boot.ts). */
+         the canvas; then the app lets it go, the points fly apart and the page shows through where
+         they land (src/ui/boot.ts). */
       html,
       body {
         margin: 0;
@@ -37,13 +38,13 @@
         font: 11px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         letter-spacing: 0.14em;
       }
-      /* The ground is its own layer: it clears while the points are still flying. */
+      /* The ground until the script runs. The canvas then paints the same ground itself, and cuts
+         the page out of it patch by patch as the splash leaves. */
       #boot::before {
         content: '';
         position: absolute;
         inset: 0;
         background: radial-gradient(ellipse at center, #ffffff 0%, #ececec 70%);
-        transition: opacity 0.7s ease;
       }
       #boot canvas {
         position: absolute;
@@ -93,15 +94,6 @@
         }
         .boot-sub {
           color: #a3a3a3;
-        }
-      }
-      /* Without motion the points stay where they are, and the whole splash fades. */
-      @media (prefers-reduced-motion: reduce) {
-        #boot {
-          transition: opacity 0.55s ease;
-        }
-        #boot.done {
-          opacity: 0;
         }
       }
     </style>
