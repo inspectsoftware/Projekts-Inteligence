@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "version": "0.1.0",
-  "description": "Latvia intelligence panel",
+  "description": "Tiešsaistes atvērto avotu izlūkošanas karte par Latviju un Baltiju",
   "type": "module",
   "engines": {
     "node": ">=22"

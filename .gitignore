@@ -24,12 +24,8 @@ scripts/.cache
 # Security-test accounts (secrets, never commit)
 tests/security/accounts.local.json
 
-# Video projects: keep the sources, not what renders and previews rebuild
-videos/*/renders/
-videos/*/renders-log.txt
-videos/*/snapshots/
-videos/*/.thumbnails/
-videos/*/.waveform-cache/
+# Video projects stay on the machine that makes them: their music and effects are not ours to share.
+/videos/
 
 # Vector tiles built by scripts/build-tiles.mjs: hundreds of megabytes, rebuilt from OpenStreetMap
 # (only the root folder: their schema, scripts/tiles/baltic.yml, is kept in git).
