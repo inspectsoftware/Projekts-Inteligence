@@ -2,6 +2,8 @@
 
 **Tiešsaistes atklāto avotu izlūkdatu (OSINT) karte par Latviju un Baltiju vietnē [inteligence.lv](https://inteligence.lv).**
 
+[![Karte ar lidmašīnām, kuģiem un GPS traucējumiem virs Baltijas](public/og.jpg)](https://inteligence.lv)
+
 Viena tumša taktiskā karte, kas apvieno to, ko publiskas, atvērtas datu plūsmas šobrīd vēsta par reģionu:
 lidmašīnas un kuģi, vilcieni un autobusi, satelīti virs galvas, GPS traucējumi, laikapstākļi un radars,
 ugunsgrēki un zemestrīces, elektrotīkls un internets, gaisa telpas un jūras brīdinājumi, ziņas, politika,
@@ -100,15 +102,14 @@ iestatāmas failā `.env` (skatiet `.env.example`), atbloķē vairāk:
 `npm run build` izveido `dist/client` (statiskie faili) un `dist/server/index.js`: vienu Node procesu, kas
 apkalpo gan API, gan klientu un tiek palaists ar `npm start`. Der jebkurš Node 22 hostings. Dzīvā vietne
 darbojas VPS zem pm2, aiz Caddy, kas nodrošina HTTPS. Katru `main` zara komitu, kura CI ir
-izgājusi sekmīgi, izvieto `.github/workflows/deploy.yml`: tas nosūta kodu uz VPS, kura `/home/app/deploy.sh`
-to būvē blakus dzīvajam laidienam un pārslēdzas tikai tad, ja būvējums ir izdevies un jaunais serveris
-atbild. Vietnes iestatījumi atrodas VPS failā `/home/app/env/inteligence.env`. `GET /api/health` norāda
-darbojošos komitu.
+izgājusi sekmīgi, izvieto `.github/workflows/deploy.yml`: tas nosūta kodu uz VPS, kas to būvē blakus
+dzīvajam laidienam un pārslēdzas tikai tad, ja būvējums ir izdevies un jaunais serveris atbild.
+`GET /api/health` norāda darbojošos komitu.
 
 Akcijas un atsauksmes, ko pievieno apmeklētāji, tiek glabātas vienā SQLite failā `community.sqlite` mapē
 `DATA_DIR` (Node iebūvētais `node:sqlite`, tāpēc nepieciešams Node 22.13 vai jaunāks; vecākā Node versijā tikai
 akcijas un atsauksmes atbild ar 503). Pēc noklusējuma tā ir projekta mape `data/`, ko izvietošana, kas
-pārbūvē lietotnes mapi, var izdzēst, tāpēc VPS `DATA_DIR` ir `/home/app/data/inteligence` ārpus laidieniem;
+pārbūvē lietotnes mapi, var izdzēst, tāpēc iestatiet `DATA_DIR` uz mapi ārpus laidieniem;
 laiku pa laikam veidojiet šīs mapes rezerves kopiju. `COMMUNITY_DISABLED=1` izslēdz akcijas un atsauksmes bez
 izvietošanas.
 
@@ -177,8 +178,7 @@ Tiek izmantoti tikai tie pielāgojumi, par kuriem foto ir pārliecināts (posma 
 robežās, un ceļš ar vairākām joslām tiek pārvietots ne vairāk kā par pusjoslu, jo par veselu joslu nobīdīts
 ceļš ar savām līnijām sakristu tikpat labi); joslas platums tiek mainīts tikai tur, kur arī posmi, kuros tā
 turpinās, iegūst tādu pašu platumu, tāpēc apmales nekad neveido pakāpienus.
-Ceļu kvalitātes pārbaudei (`node scripts/.cache/roads/gate.cjs`, `scripts/roads/audit.mjs` ar ieslēgtiem
-pielāgojumiem, `NO_FITS=1` bez tiem) ar tiem jādod ne sliktāks rezultāts kā bez tiem.
+Ceļu kvalitātes pārbaudei (`scripts/roads/audit.mjs` ar ieslēgtiem pielāgojumiem, `NO_FITS=1` bez tiem) ar tiem jādod ne sliktāks rezultāts kā bez tiem.
 
 ```bash
 npm run roads:photo-fit -- --area spots    # testa stenda vietas, Daugavpils un Liepājas centrs: ~2 min

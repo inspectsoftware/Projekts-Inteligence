@@ -7,7 +7,7 @@ node_modules
 dist
 *.local
 
-# Secrets: keys live in .env locally and in hPanel on Hostinger, never in git
+# Secrets: keys live in .env locally and in the server's environment, never in git
 .env
 .env.*
 !.env.example
